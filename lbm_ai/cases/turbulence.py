@@ -8,6 +8,7 @@ import numpy as np  # FFT-based spectral initial condition
 from ..core import equilibrium, macroscopic_observables  # f_eq and rho, u from f
 from ..simulation import Simulation  # sim object built in build()
 from .base import CaseConfig  # shared run-control fields
+from .fields import okubo_weiss, periodic_diagnostics as diagnostics, vorticity  # shared periodic-field physics
 
 
 @dataclass
@@ -47,48 +48,12 @@ def initial_velocity(nx, ny, u0, k_cut, seed):
     u[1] = np.fft.ifft2(-1j * kxg * psi_hat).real          # u_y = -d(psi)/dx, exact in Fourier space
     return u * (u0 / np.abs(u).max())                      # rescale so the peak speed is u0
 
-def vorticity(u):
-    """Vorticity omega = du_y/dx - du_x/dy of a (2, ny, nx) velocity field, using
-    periodic central differences (np.roll) so the periodic y wrap is exact."""
-    du_y_dx = (np.roll(u[1], -1, axis=1) - np.roll(u[1], 1, axis=1)) / 2.0
-    du_x_dy = (np.roll(u[0], -1, axis=0) - np.roll(u[0], 1, axis=0)) / 2.0
-    return du_y_dx - du_x_dy
-
-
-def okubo_weiss(u):
-    """Okubo-Weiss parameter W = s_n^2 + s_s^2 - omega^2 of a (2, ny, nx) field,
-    negative inside coherent vortices (rotation-dominated), positive in the
-    strain-dominated filaments between them, via periodic central differences."""
-    dux_dx = (np.roll(u[0], -1, axis=1) - np.roll(u[0], 1, axis=1)) / 2.0  # du_x/dx
-    dux_dy = (np.roll(u[0], -1, axis=0) - np.roll(u[0], 1, axis=0)) / 2.0  # du_x/dy
-    duy_dx = (np.roll(u[1], -1, axis=1) - np.roll(u[1], 1, axis=1)) / 2.0  # du_y/dx
-    duy_dy = (np.roll(u[1], -1, axis=0) - np.roll(u[1], 1, axis=0)) / 2.0  # du_y/dy
-    s_n = dux_dx - duy_dy                                # normal strain
-    s_s = dux_dy + duy_dx                                # shear strain
-    omega = duy_dx - dux_dy                              # vorticity (same as vorticity())
-    return s_n ** 2 + s_s ** 2 - omega ** 2              # < 0: rotation, > 0: strain
-
-
 def build(cfg):
     """Build the fully periodic box initialized with a band-limited random velocity field."""
     sim = Simulation(cfg.nx, cfg.ny, cfg.tau, rho=cfg.rho)
     sim.boundaries = []  # fully periodic: no boundary conditions
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0, cfg.k_cut, cfg.seed))
     return sim
-
-
-def diagnostics(sim):
-    """Mass, kinetic energy, enstrophy, max |u| and max |u_y| of the current state."""
-    rho, u = macroscopic_observables(sim.f)
-    speed = np.sqrt(np.sum(u * u, axis=0))
-    omega = vorticity(u)
-    return {
-        "mass": float(rho.sum()),
-        "ke": float(0.5 * np.sum(rho * speed ** 2)),
-        "enstrophy": float(0.5 * np.sum(rho * omega ** 2)),
-        "u_max": float(speed.max()),
-        "uy_max": float(np.abs(u[1]).max()),
-    }
 
 
 def snapshot(sim):

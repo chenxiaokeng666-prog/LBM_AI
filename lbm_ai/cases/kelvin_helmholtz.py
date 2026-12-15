@@ -8,6 +8,8 @@ import numpy as np
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
+from .fields import periodic_diagnostics as diagnostics  # shared periodic diagnostics
+from .fields import vorticity  # shared periodic vorticity, used by snapshot
 
 
 @dataclass
@@ -41,14 +43,6 @@ def initial_velocity(nx, ny, u0, delta, amplitude):
     return u
 
 
-def vorticity(u):
-    """Vorticity omega = du_y/dx - du_x/dy of a (2, ny, nx) velocity field, using
-    periodic central differences (np.roll) so the periodic y wrap is exact."""
-    du_y_dx = (np.roll(u[1], -1, axis=1) - np.roll(u[1], 1, axis=1)) / 2.0
-    du_x_dy = (np.roll(u[0], -1, axis=0) - np.roll(u[0], 1, axis=0)) / 2.0
-    return du_y_dx - du_x_dy
-
-
 def build(cfg):
     """Build the fully periodic box initialized with the smooth shear layer plus sine seed."""
     amplitude = cfg.amplitude if cfg.amplitude is not None else 0.01 * cfg.u0  # seed fallback
@@ -56,20 +50,6 @@ def build(cfg):
     sim.boundaries = []  # fully periodic: no boundary conditions
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0, cfg.delta, amplitude))  # f = f_eq(rho, u)
     return sim
-
-
-def diagnostics(sim):
-    """Mass, kinetic energy, enstrophy, max |u| and max |u_y| of the current state."""
-    rho, u = macroscopic_observables(sim.f)
-    speed = np.sqrt(np.sum(u * u, axis=0))
-    omega = vorticity(u)
-    return {
-        "mass": float(rho.sum()),
-        "ke": float(0.5 * np.sum(rho * speed ** 2)),
-        "enstrophy": float(0.5 * np.sum(rho * omega ** 2)),
-        "u_max": float(speed.max()),
-        "uy_max": float(np.abs(u[1]).max()),
-    }
 
 
 def snapshot(sim):
