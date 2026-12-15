@@ -34,7 +34,7 @@ def run_case(case, cfg):
     history, snapshots = [], {"step": []}
     for step in range(0, cfg.steps + 1):
         if step > 0:
-            sim.step()                                # collide -> boundaries -> stream
+            sim.step()                                # collide -> revert solids -> stream -> boundaries
         if step == 0 or step % cfg.log_every == 0 or step == cfg.steps:
             row = {"step": step, **case.diagnostics(sim)}
             history.append(row)
