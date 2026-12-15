@@ -9,11 +9,25 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import BCs_no_slip
+from ..boundaries import BCs_check_mask, BCs_no_slip
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
 from .fields import vorticity  # shared periodic vorticity, used by snapshot
+
+
+def BCs_no_slip_exact_mass(f, f_post, mask):
+    """Half-way bounce-back with exact global-mass bookkeeping: the fluid update is
+    identical to BCs_no_slip, and the hook's net mass change is subtracted from the
+    solid nodes' rest populations, which the fluid never reads (rest populations do
+    not stream, solid nodes are not collided, and hooks only write fluid nodes)."""
+    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
+    g = BCs_no_slip(f, f_post, mask)                         # the usual half-way bounce-back on the fluid nodes
+    delta = float(g.sum() - f.sum())                        # net mass the hook injected into the fluid
+    n = int(mask.sum())                                     # number of solid nodes in the mask
+    if n:                                                   # guard: an empty mask injects nothing
+        g[0, mask] -= delta / n                            # park the opposite amount in the solid rest populations
+    return g                                                # post-boundary state, global mass unchanged
 
 
 @dataclass
@@ -24,8 +38,9 @@ class Config(CaseConfig):
     rho: float = 1.0
     force_x: float = 2.5e-7        # sustains u_max ~ 0.05 (Ma ~ 0.09) in the unobstructed channel
     radius: float = 10.0           # obstacle radius in lattice units (D = 20, blockage ~ 16%)
+    seed: float = 0.01             # symmetry-breaking u_y seed amplitude, fraction of u_max
     steps: int = 20000
-    log_every: int = 100           # samples the probe ~20-25x per shedding period (T ~ 2500 steps)
+    log_every: int = 100           # samples the probe ~20-25x per shedding period (T ~ 3000-3500 steps)
     snapshot_every: int = 2000
     outdir: str = "outputs/cylinder"
 
@@ -42,12 +57,13 @@ def build(cfg):
     y = np.arange(cfg.ny)[:, None]                 # (ny, 1) row indices
     cx, cy = cfg.nx // 4, cfg.ny // 2              # obstacle center: a quarter into the domain, mid-height
     sim.wall |= (x - cx) ** 2 + (y - cy) ** 2 < cfg.radius ** 2  # circular obstacle merged into the wall mask
-    sim.boundaries = [(sim.wall, BCs_no_slip)]     # walls + cylinder: one no-slip mask (the default, set explicitly)
+    sim.boundaries = [(sim.wall, BCs_no_slip_exact_mass)]  # walls + cylinder: one no-slip mask with exact-mass bookkeeping
     H_eff = cfg.ny - 2                             # wall planes half a lattice spacing outside the solid rows
     y_c = (cfg.ny - 1) / 2.0                       # center of the fluid band between the solid rows
     u_max = cfg.force_x * H_eff ** 2 / (8.0 * sim.nu)  # analytic centerline velocity of the unobstructed channel
     u0 = np.zeros((2, cfg.ny, cfg.nx))             # initial velocity field, shape (2, ny, nx)
     u0[0] = u_max * (1.0 - ((y - y_c) / (H_eff / 2.0)) ** 2)  # parabolic profile: start near the channel steady state
+    u0[1] = cfg.seed * u_max * np.sin(2.0 * np.pi * x / cfg.nx)  # deterministic seed: a mirror-symmetric grid (odd ny) would never shed
     sim.initialize(cfg.rho, u0)                    # f = equilibrium(rho, u0)
     return sim
 
@@ -71,9 +87,10 @@ def finalize(sim, history, snapshots, cfg, outdir):
     from .. import plotting
 
     D = 2.0 * cfg.radius                                   # cylinder diameter in lattice units
-    U = float(np.mean([row["mean_ux"] for row in history[len(history) // 4:]]))  # developed mean through-flow velocity
+    developed = history[len(history) // 2:]                 # developed window: the wake needs time to reach the street
+    U = float(np.mean([row["mean_ux"] for row in developed]))  # developed mean through-flow velocity
     Re = U * D / sim.nu                                     # cylinder Reynolds number
-    even = [(row["step"], row["probe_uy"]) for row in history
+    even = [(row["step"], row["probe_uy"]) for row in developed
             if row["step"] % cfg.log_every == 0 and row["step"] > 0]  # evenly spaced probe samples
     crossings = sum(1 for (_, a), (_, b) in zip(even, even[1:]) if a * b < 0.0)  # zero crossings of the probe trace
     span = even[-1][0] - even[0][0] if len(even) > 1 else 0  # sampled time span in steps

@@ -238,13 +238,16 @@ sim.boundaries = [(sim.wall, BCs_free_slip)]
 pattern (a force-driven channel, periodic in x, no-slip top/bottom walls)
 with a circular no-slip obstacle of `radius` centered at `(nx/4, ny/2)`
 merged into the wall mask, initialized at the analytic parabolic profile of
-the unobstructed channel so the wake develops on an advective time scale.
-Defaults: `nx=512`, `ny=128`, `tau=0.53` (so `nu = 0.01`), `force_x=2.5e-7`
-(so `u_max ~ 0.05`, Ma ~ 0.09), `radius=10` (blockage ~ 16%), for 20000 steps.
-Above the critical Reynolds number the wake sheds a Kármán vortex street of
-alternating vortices. The run logs `mass / u_max / mean_ux / probe_uy` every
-100 steps, where `probe_uy` is the transverse velocity at the wake centerline
-probe `(x, y) = (3/4 nx, ny/2)`: its oscillation is the shedding evidence.
+the unobstructed channel plus a deterministic 1% `u_y` symmetry-breaking
+seed (without it, a mirror-symmetric grid — odd `ny` — would never shed;
+shedding is now grid-parity independent) so the wake develops on an advective
+time scale. Defaults: `nx=512`, `ny=128`, `tau=0.53` (so `nu = 0.01`),
+`force_x=2.5e-7` (so `u_max ~ 0.05`, Ma ~ 0.09), `radius=10` (blockage
+~ 16%), for 20000 steps. Above the critical Reynolds number the wake sheds a
+Kármán vortex street of alternating vortices. The run logs
+`mass / u_max / mean_ux / probe_uy` every 100 steps, where `probe_uy` is the
+transverse velocity at the wake centerline probe `(x, y) = (3/4 nx, ny/2)`:
+its oscillation is the shedding evidence.
 
 ```
 python run.py cylinder
@@ -252,9 +255,12 @@ python run.py cylinder --plot   # also saves cell-colored vorticity/u_x/u_y snap
 ```
 
 With `--plot`, the run prints the estimated `Re = U*D/nu` and
-`St = f*D/U` (shedding frequency `f` from zero crossings of the probe trace,
-`U` the developed mean through-flow velocity) — with the defaults
-`Re ~ 65-100` and `St ~ 0.1-0.2` — and saves vorticity/u_x/u_y snapshots plus
+`St = f*D/U` (shedding frequency `f` from zero crossings of the probe trace
+in the developed second half of the history, `U` the developed mean
+through-flow velocity) — with the defaults `Re ~ 50-60` and
+`St ~ 0.1-0.2` (the St estimate requires a developed wake: the shedding
+period is T ~ 3000-3500 steps on the defaults, so 20000 steps covers only a
+few periods) — and saves vorticity/u_x/u_y snapshots plus
 `cylinder_probe.png`. Caveats: the boolean mask makes a staircase cylinder,
 the periodic channel lets the wake wrap into the upstream flow, and the
 shared periodic vorticity is qualitative at the wall-adjacent rows. If
