@@ -8,11 +8,15 @@ from .boundaries import BCs_no_slip
 
 
 class Simulation:
-    """D2Q9 BGK simulation on an (nx, ny) grid; f has shape (9, ny, nx).
-    One step = collide -> stream -> boundaries, with boundary conditions applied
-    after streaming on the fluid nodes adjacent to the solid masks."""
+    """D2Q9 simulation on an (nx, ny) grid; f has shape (9, ny, nx).
+    The collision operator is injectable via collide= (contract:
+    collide(f, tau, force=None) -> f_post), with collision_operator_BGK
+    as the default. One step = collide -> stream -> boundaries, with boundary
+    conditions applied after streaming on the fluid nodes adjacent to the
+    solid masks."""
 
-    def __init__(self, nx, ny, tau, rho=1.0, force=None):
+    def __init__(self, nx, ny, tau, rho=1.0, force=None,
+                 collide=collision_operator_BGK):  # collision operator, BGK by default
         """Init with uniform density rho at rest; force is an optional (2, ny, nx) body force."""
         if not (isinstance(nx, (int, np.integer)) and isinstance(ny, (int, np.integer))) \
                 or nx <= 0 or ny <= 0:
@@ -29,6 +33,9 @@ class Simulation:
             if force.shape != (2, ny, nx):
                 raise ValueError(f"force must have shape (2, {ny}, {nx}), got {force.shape}")
             self.force = force
+        if not callable(collide):                                # the operator must be callable
+            raise ValueError(f"collide must be callable, got {collide!r}")
+        self.collide = collide                                   # contract: collide(f, tau, force=None) -> f_post
         self.wall = np.zeros((ny, nx), dtype=bool)
         # list of (mask, bc) pairs applied in order after streaming; default no-slip on the wall mask
         self.boundaries: list[tuple[np.ndarray, Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]]] = [
@@ -59,7 +66,7 @@ class Simulation:
         stream (periodic np.roll), then apply each (mask, bc) boundary hook in
         order on the fluid nodes adjacent to the solid masks."""
         solid = self._solid()                                 # union of all boundary masks
-        f_post = collision_operator_BGK(self.f, self.tau, force=self.force)  # collide (and force) everywhere first
+        f_post = self.collide(self.f, self.tau, force=self.force)  # collide (and force) everywhere first
         # Solid nodes are not collided: their populations never influence the fluid, because every
         # population that streams from a solid node into a fluid node is overwritten by the boundary hooks below.
         f_post[:, solid] = self.f[:, solid]                   # undo collision+forcing at solid nodes
