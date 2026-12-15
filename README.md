@@ -73,6 +73,7 @@ LBM_AI/
 │       ├── __init__.py        # CASES registry dict
 │       ├── base.py            # CaseConfig base dataclass (steps, log_every, outdir, plot)
 │       ├── poiseuille.py      # channel Poiseuille case
+│       ├── cylinder.py        # periodic forced channel with a circular obstacle: Kármán vortex street
 │       ├── kelvin_helmholtz.py # periodic Kelvin-Helmholtz case
 │       └── turbulence.py      # periodic turbulence experiment
 ├── tests/                     # pytest suite (CI: .github/workflows/tests.yml)
@@ -134,6 +135,7 @@ LBM_AI/
 ```
 pip install -r requirements.txt
 python run.py poiseuille                 # channel Poiseuille demo
+python run.py cylinder                  # Kármán vortex street behind a cylinder demo
 python run.py kelvin_helmholtz           # periodic Kelvin-Helmholtz demo
 python run.py poiseuille --set steps=2000 --set nx=32 --set ny=16
 python run.py kelvin_helmholtz --set u0=0.06 --plot
@@ -229,6 +231,34 @@ boundaries in the case (or in your own script):
 from lbm_ai.boundaries import BCs_free_slip
 sim.boundaries = [(sim.wall, BCs_free_slip)]
 ```
+
+## Demo: flow past a cylinder
+
+`python run.py cylinder` runs flow past a circular cylinder: the Poiseuille
+pattern (a force-driven channel, periodic in x, no-slip top/bottom walls)
+with a circular no-slip obstacle of `radius` centered at `(nx/4, ny/2)`
+merged into the wall mask, initialized at the analytic parabolic profile of
+the unobstructed channel so the wake develops on an advective time scale.
+Defaults: `nx=512`, `ny=128`, `tau=0.53` (so `nu = 0.01`), `force_x=2.5e-7`
+(so `u_max ~ 0.05`, Ma ~ 0.09), `radius=10` (blockage ~ 16%), for 20000 steps.
+Above the critical Reynolds number the wake sheds a Kármán vortex street of
+alternating vortices. The run logs `mass / u_max / mean_ux / probe_uy` every
+100 steps, where `probe_uy` is the transverse velocity at the wake centerline
+probe `(x, y) = (3/4 nx, ny/2)`: its oscillation is the shedding evidence.
+
+```
+python run.py cylinder
+python run.py cylinder --plot   # also saves cell-colored vorticity/u_x/u_y snapshots + cylinder_probe.png
+```
+
+With `--plot`, the run prints the estimated `Re = U*D/nu` and
+`St = f*D/U` (shedding frequency `f` from zero crossings of the probe trace,
+`U` the developed mean through-flow velocity) — with the defaults
+`Re ~ 65-100` and `St ~ 0.1-0.2` — and saves vorticity/u_x/u_y snapshots plus
+`cylinder_probe.png`. Caveats: the boolean mask makes a staircase cylinder,
+the periodic channel lets the wake wrap into the upstream flow, and the
+shared periodic vorticity is qualitative at the wall-adjacent rows. If
+`St = 0`, the flow is sub-critical: raise `force_x` or lower `tau`.
 
 ## Demo: Kelvin-Helmholtz
 
