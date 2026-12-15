@@ -5,19 +5,22 @@ import numpy as np
 
 from .core import collision_operator_BGK, equilibrium, macroscopic_observables, streaming_operator
 from .boundaries import BCs_no_slip
+from .lattices import D2Q9
 
 
 class Simulation:
-    """D2Q9 simulation on an (nx, ny) grid; f has shape (9, ny, nx).
+    """2D simulation on an (nx, ny) grid; f has shape (Q, ny, nx).
+    The lattice is injectable via lattice= (D2Q9 by default); only the
+    population count, velocity-component count, and force shape derive from it.
     The collision operator is injectable via collide= (contract:
-    collide(f, tau, force=None) -> f_post), with collision_operator_BGK
-    as the default. One step = collide -> stream -> boundaries, with boundary
-    conditions applied after streaming on the fluid nodes adjacent to the
-    solid masks."""
+    collide(f, tau, force=None, lattice=D2Q9) -> f_post), with
+    collision_operator_BGK as the default. One step = collide -> stream ->
+    boundaries, with boundary conditions applied after streaming on the fluid
+    nodes adjacent to the solid masks."""
 
-    def __init__(self, nx, ny, tau, rho=1.0, force=None,
+    def __init__(self, nx, ny, tau, rho=1.0, force=None, lattice=D2Q9,
                  collide=collision_operator_BGK):  # collision operator, BGK by default
-        """Init with uniform density rho at rest; force is an optional (2, ny, nx) body force."""
+        """Init with uniform density rho at rest; force is an optional (D, ny, nx) body force."""
         if not (isinstance(nx, (int, np.integer)) and isinstance(ny, (int, np.integer))) \
                 or nx <= 0 or ny <= 0:
             raise ValueError(f"nx and ny must be positive integers, got ({nx}, {ny})")
@@ -26,22 +29,24 @@ class Simulation:
         if not np.isscalar(rho) or rho <= 0.0:
             raise ValueError(f"rho must be a positive scalar, got {rho}")
         self.nx, self.ny, self.tau, self.rho = int(nx), int(ny), float(tau), float(rho)
+        self.lattice = lattice                                  # injectable quadrature, D2Q9 by default
+        D = lattice.c.shape[1]                                 # spatial dimensions of the lattice
         if force is None:
-            self.force = np.zeros((2, ny, nx))
+            self.force = np.zeros((D, ny, nx))                  # default zero force with D components
         else:
             force = np.asarray(force, dtype=float)
-            if force.shape != (2, ny, nx):
-                raise ValueError(f"force must have shape (2, {ny}, {nx}), got {force.shape}")
+            if force.shape != (D, ny, nx):                      # force must match the lattice's component count
+                raise ValueError(f"force must have shape ({D}, {ny}, {nx}), got {force.shape}")
             self.force = force
         if not callable(collide):                                # the operator must be callable
             raise ValueError(f"collide must be callable, got {collide!r}")
-        self.collide = collide                                   # contract: collide(f, tau, force=None) -> f_post
+        self.collide = collide                                   # contract: collide(f, tau, force=None, lattice=D2Q9) -> f_post
         self.wall = np.zeros((ny, nx), dtype=bool)
         # list of (mask, bc) pairs applied in order after streaming; default no-slip on the wall mask
         self.boundaries: list[tuple[np.ndarray, Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]]] = [
             (self.wall, BCs_no_slip)
         ]
-        self.f = equilibrium(self.rho, np.zeros((2, ny, nx)))
+        self.f = equilibrium(self.rho, np.zeros((D, ny, nx)), lattice=self.lattice)  # f starts at rest
 
     @property
     def nu(self):
@@ -58,7 +63,7 @@ class Simulation:
     def initialize(self, rho, u):
         """Set f = equilibrium(rho, u); rho and u may be scalars or fields
         (u of shape (2, ny, nx))."""
-        self.f = equilibrium(rho, u)
+        self.f = equilibrium(rho, u, lattice=self.lattice)
 
     def step(self):
         """One time step: BGK collide (with force) everywhere, revert to the
@@ -66,11 +71,11 @@ class Simulation:
         stream (periodic np.roll), then apply each (mask, bc) boundary hook in
         order on the fluid nodes adjacent to the solid masks."""
         solid = self._solid()                                 # union of all boundary masks
-        f_post = self.collide(self.f, self.tau, force=self.force)  # collide (and force) everywhere first
+        f_post = self.collide(self.f, self.tau, force=self.force, lattice=self.lattice)  # collide (and force) everywhere first
         # Solid nodes are not collided: their populations never influence the fluid, because every
         # population that streams from a solid node into a fluid node is overwritten by the boundary hooks below.
         f_post[:, solid] = self.f[:, solid]                   # undo collision+forcing at solid nodes
-        self.f = streaming_operator(f_post)                   # stream (periodic np.roll)
+        self.f = streaming_operator(f_post, lattice=self.lattice)  # stream (periodic np.roll)
         for mask, bc in self.boundaries:                      # post-streaming boundary hooks
             self.f = bc(self.f, f_post, mask)                 # fill populations that streamed in from solids
 
@@ -82,7 +87,7 @@ class Simulation:
     def flow_observables(self):
         """Return (rho, u, max |u|, mean u_x); the scalar diagnostics exclude solid
         nodes (the union of all boundary masks), which carry non-physical populations."""
-        rho, u = macroscopic_observables(self.f)              # full fields, as before
+        rho, u = macroscopic_observables(self.f, lattice=self.lattice)  # full fields, as before
         solid = self._solid()                                 # union of all boundary masks
         fluid = ~solid                                        # fluid nodes = everything else
         speed = np.sqrt(np.sum(u * u, axis=0))               # speed field over the full grid

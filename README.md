@@ -63,6 +63,7 @@ LBM_AI/
 ├── lbm_ai/
 │   ├── __init__.py            # re-exports Simulation, core/boundary helpers, __version__
 │   ├── core.py                # D2Q9 constants (c, w, opp) + equilibrium, collision, streaming, observables
+│   ├── lattices.py            # Lattice bundle + D2Q9 instance; D3Q19 goes here later
 │   ├── boundaries.py          # post-streaming BCs_no_slip / BCs_free_slip on boolean masks, BCs_check_mask
 │   ├── simulation.py          # Simulation: step() = collide -> stream -> boundaries
 │   ├── runner.py              # THE one main loop: run_case() + history + snapshots + output writing
@@ -78,6 +79,8 @@ LBM_AI/
 └── outputs/                   # gitignored; one timestamped dir per run
 ```
 
+- `lbm_ai/lattices.py` — defines the `Lattice` bundle and `D2Q9`; every core
+  operator accepts `lattice=` with D2Q9 as the default.
 - `lbm_ai/core.py` — D2Q9 constants (`c`, `w`, `opp`), `equilibrium()`,
   `collision_operator_BGK()` (the single collision path, with optional
   forcing), `streaming_operator()` (via `np.roll`),
