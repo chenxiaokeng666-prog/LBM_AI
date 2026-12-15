@@ -41,6 +41,13 @@ class Simulation:
         """Kinematic viscosity nu = (tau - 0.5)/3."""
         return (self.tau - 0.5) / 3.0
 
+    def _solid(self):
+        """Union of all boundary masks: the solid nodes excluded from collision and scalar diagnostics."""
+        solid = np.zeros((self.ny, self.nx), dtype=bool)  # union of all boundary masks, empty start
+        for mask, _ in self.boundaries:                   # collect solid nodes from every boundary entry
+            solid |= mask                                 # merge each mask into the union (in-place masks work)
+        return solid                                      # boolean (ny, nx) grid of solid nodes
+
     def initialize(self, rho, u):
         """Set f = equilibrium(rho, u); rho and u may be scalars or fields
         (u of shape (2, ny, nx))."""
@@ -48,9 +55,7 @@ class Simulation:
 
     def step(self):
         """One time step: BGK collide (fluid nodes only), stream, then boundary conditions."""
-        solid = np.zeros((self.ny, self.nx), dtype=bool)      # union of all boundary masks
-        for mask, _ in self.boundaries:                       # collect solid nodes from every boundary entry
-            solid |= mask                                     # merge each mask into the union (in-place masks work)
+        solid = self._solid()                                 # union of all boundary masks
         f_post = collision_operator_BGK(self.f, self.tau, force=self.force)  # collide (and force) everywhere first
         # Solid nodes are not collided: their populations never influence the fluid, because every
         # population that streams from a solid node into a fluid node is overwritten by the boundary hooks below.
@@ -68,9 +73,7 @@ class Simulation:
         """Return (rho, u, max |u|, mean u_x); the scalar diagnostics exclude solid
         nodes (the union of all boundary masks), which carry non-physical populations."""
         rho, u = macroscopic_observables(self.f)              # full fields, as before
-        solid = np.zeros((self.ny, self.nx), dtype=bool)      # union of all boundary masks
-        for mask, _ in self.boundaries:                       # collect solid nodes
-            solid |= mask                                     # merge each mask into the union
+        solid = self._solid()                                 # union of all boundary masks
         fluid = ~solid                                        # fluid nodes = everything else
         speed = np.sqrt(np.sum(u * u, axis=0))               # speed field over the full grid
         return rho, u, float(np.max(speed[fluid])), float(np.mean(u[0][fluid]))
