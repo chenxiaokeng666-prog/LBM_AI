@@ -230,13 +230,15 @@ sim.boundaries = [(sim.wall, BCs_free_slip)]
 ## Demo: Kelvin-Helmholtz
 
 `python run.py kelvin_helmholtz` runs a 2D Kelvin-Helmholtz instability in a
-fully periodic box (no walls, no body force): two counter-flowing streams
-`u_x(y) = u0 sign(ny/2 - y)` plus a small seed perturbation
-`u_y(x) = amplitude sin(2 pi x / nx)`, with `nx=ny=128`, `tau=0.6`, `u0=0.05`,
-`amplitude = 0.01*u0`, for 10000 steps. It prints mass
-(conserved), kinetic energy, enstrophy, max |u| (stays < 0.1) and max |u_y|
-(grows as the instability rolls up) every 500 steps, and stores
-velocity/vorticity snapshots at step 0, every 1000 steps, and the final step.
+fully periodic box (no walls, no body force): two counter-flowing smooth streams
+`u_x(y) = u0*tanh(ny/(2*pi*delta) * sin(2*pi*y/ny))` with shear-layer half-width
+`delta = 4.0` (flat ±u0 plateaus, layers at `y = ny/2` and across the periodic
+`y` wrap), plus a small seed perturbation `u_y(x) = amplitude * sin(4*pi*x/nx)`
+at the most amplified wavelength (mode `m = 2`), with `nx=ny=128`, `tau=0.502`,
+`u0=0.05`, `amplitude=5e-4`, for 3000 steps. It prints mass
+(conserved), kinetic energy, enstrophy, max |u| and max |u_y| every 500 steps,
+and stores velocity/vorticity snapshots at step 0, every 500 steps, and the
+final step.
 
 ```
 python run.py kelvin_helmholtz

@@ -47,7 +47,10 @@ class Simulation:
         self.f = equilibrium(rho, u)
 
     def step(self):
-        """One time step: BGK collide (fluid nodes only), stream, then boundary conditions."""
+        """One time step: BGK collide (with force) everywhere, revert to the
+        pre-collision state at the solid nodes (the union of all boundary masks),
+        stream (periodic np.roll), then apply each (mask, bc) boundary hook in
+        order on the fluid nodes adjacent to the solid masks."""
         solid = np.zeros((self.ny, self.nx), dtype=bool)      # union of all boundary masks
         for mask, _ in self.boundaries:                       # collect solid nodes from every boundary entry
             solid |= mask                                     # merge each mask into the union (in-place masks work)
