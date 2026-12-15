@@ -75,6 +75,7 @@ LBM_AI/
 │       ├── poiseuille.py      # channel Poiseuille case
 │       ├── cylinder.py        # periodic forced channel with a circular obstacle: Kármán vortex street
 │       ├── kelvin_helmholtz.py # periodic Kelvin-Helmholtz case
+│       ├── taylor_green.py    # periodic decaying Taylor-Green vortex case
 │       └── turbulence.py      # periodic turbulence experiment
 ├── tests/                     # pytest suite (CI: .github/workflows/tests.yml)
 └── outputs/                   # gitignored; one timestamped dir per run
@@ -137,6 +138,7 @@ pip install -r requirements.txt
 python run.py poiseuille                 # channel Poiseuille demo
 python run.py cylinder                  # Kármán vortex street behind a cylinder demo
 python run.py kelvin_helmholtz           # periodic Kelvin-Helmholtz demo
+python run.py taylor_green              # periodic decaying Taylor-Green vortex demo
 python run.py poiseuille --set steps=2000 --set nx=32 --set ny=16
 python run.py kelvin_helmholtz --set u0=0.06 --plot
 ```
@@ -285,6 +287,31 @@ python run.py kelvin_helmholtz --plot   # also saves cell-colored field PNGs per
 ```
 
 Field plots color each grid cell directly; profile and history plots remain line plots.
+
+## Demo: decaying Taylor-Green vortex
+
+`python run.py taylor_green` runs the decaying Taylor-Green vortex, the analytic
+validation case, in a fully periodic box (no walls, no body force). The
+single-cell initial condition is
+`u_x = u0*cos(2*pi*x/nx)*sin(2*pi*y/ny)`,
+`u_y = -u0*sin(2*pi*x/nx)*cos(2*pi*y/ny)`, with defaults `nx=ny=64`, `tau=0.8`
+(so `nu = 0.1`), `u0=0.05`, for 2000 steps. It is an exact Navier-Stokes
+solution that decays without changing shape:
+`u(t) = u(0)*exp(-nu*(k_x^2 + k_y^2)*t)` and therefore
+`ke(t) = ke(0)*exp(-2*nu*(k_x^2 + k_y^2)*t)`. The run prints the analytic KE
+decay rate `2*nu*(k_x^2 + k_y^2)` against the rate fitted from the logged
+history; they agree within a few percent (the residual is the finite-Mach,
+finite-tau BGK bulk-viscosity error), exactly like the Poiseuille case compares
+`u_max` against the analytic parabola.
+
+```
+python run.py taylor_green
+python run.py taylor_green --plot   # also saves cell-colored vorticity/u_x/u_y snapshots + tg_energy.png
+```
+
+With `--plot`, `tg_{vorticity,velocity_x,velocity_y}_<step>.png` field snapshots
+are saved per snapshot, plus `tg_energy.png` with the analytic exponential
+overlaid on the measured KE history.
 
 ## License
 
