@@ -9,7 +9,9 @@ import matplotlib.pyplot as plt
 from lbm_ai.cases import taylor_green
 from lbm_ai.cases.fields import periodic_diagnostics
 
-TAUS = [0.51, 0.55, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.5]  # tau > 0.5 keeps nu > 0
+TAUS = [0.505, 0.5059, 0.5069, 0.5081, 0.51, 0.513, 0.515, 0.518,
+        0.521, 0.525, 0.53, 0.54, 0.55, 0.564, 0.575, 0.6, 0.62,
+        0.64, 0.7, 0.73, 0.8, 0.9, 1, 1.2, 1.32, 1.5, 2, 2.32, 3]  # tau > 0.5 keeps nu > 0
 STEPS, PROBE_EVERY = 2000, 100  # short runs; ke is sampled every 100 steps
 
 

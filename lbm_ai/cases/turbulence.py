@@ -10,19 +10,18 @@ from ..simulation import Simulation  # sim object built in build()
 from .base import CaseConfig  # shared run-control fields
 from .fields import okubo_weiss, periodic_diagnostics as diagnostics, vorticity  # shared periodic-field physics
 
-
 @dataclass
 class Config(CaseConfig):
-    nx: int = 256
-    ny: int = 256
-    tau: float = 0.55               # nu = (tau-0.5)/3 = 0.0167; plain BGK needs tau >=~ 0.53
+    nx: int = 512
+    ny: int = 512
+    tau: float = 0.51               # nu = (tau-0.5)/3 = 0.0167; plain BGK needs tau >=~ 0.53
     rho: float = 1.0
     u0: float = 0.05                # peak speed; Mach ~ 0.087 < 0.1
-    k_cut: float = 6.0              # seed eddies ~ nx/k_cut cells wide
-    seed: int = 42                  # RNG seed for reproducible figures
-    steps: int = 15000
-    log_every: int = 750            # ~ one large-eddy turnover T ~ (nx/k_cut)/u0 ~ 850 steps
-    snapshot_every: int = 750
+    k_cut: float = 3.0              # seed eddies ~ nx/k_cut cells wide
+    seed: int = 48                  # RNG seed for reproducible figures
+    steps: int = 200000
+    log_every: int = 2000            # ~ one large-eddy turnover T ~ (nx/k_cut)/u0 ~ 850 steps
+    snapshot_every: int = 2000
     outdir: str = "outputs/turbulence_test"
 
 
@@ -86,8 +85,8 @@ def finalize(sim, history, snapshots, cfg, outdir):
     ow_lim = max(np.max(np.abs(snapshots["okubo_weiss"][idx])) for idx in range(len(steps)))     # shared +/- limit for W
     for idx, step in enumerate(steps):
         for name, field, label, cmap, vlim in (
-            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", omega_lim),
-            ("okubo_weiss", snapshots["okubo_weiss"][idx], "W = s^2 - omega^2", "RdBu_r", ow_lim),
+            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", None),
+            ("okubo_weiss", snapshots["okubo_weiss"][idx], "W = s^2 - omega^2", "RdBu_r", None),
             ("speed", snapshots["speed"][idx], "|u|", "viridis", None),
             ("enstrophy_density", snapshots["enstrophy_density"][idx], "0.5*omega^2", "inferno", None),
             ("non_equilibrium", snapshots["non_equilibrium"][idx], "|f - f_eq|", "plasma", None),
