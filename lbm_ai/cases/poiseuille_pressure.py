@@ -10,6 +10,8 @@ from ..boundaries import BCs_no_slip, BCs_pressure_zou_he
 from ..simulation import Simulation
 from .base import CaseConfig
 
+OPEN_BOUNDARY = True  # Zou-He open inlet/outlet exchange mass with the reservoir: mass is not conserved
+
 
 @dataclass
 class Config(CaseConfig):

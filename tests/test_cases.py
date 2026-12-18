@@ -20,4 +20,5 @@ def test_case_smoke_run(name, tmp_path):
     assert history  # non-empty: step 0 is always logged
     assert not np.isnan(sim.f).any()
     mass1 = float(macroscopic_observables(sim.f)[0].sum())
-    assert abs(mass1 - mass0) < 1e-9 * mass0
+    if not getattr(case, "OPEN_BOUNDARY", False):  # open-boundary cases exchange mass with the reservoir
+        assert abs(mass1 - mass0) < 1e-9 * mass0
