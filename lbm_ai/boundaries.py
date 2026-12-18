@@ -137,3 +137,87 @@ def BCs_pressure_zou_he(rho):
             g[7, :, col] = f8 - r * ux / 6.0                 # diagonal closure with c_y = -1
         return g                                             # post-boundary state
     return bc                                                # closure capturing the prescribed density
+
+
+def _outflow_edge(f, mask):
+    """Validate an outflow mask and locate the columns: same strip convention as the
+    Zou-He BCs (one-node-thick solid strip, constant along y, flush with exactly one
+    x-edge). Returns (left, bc_col, interior_col): left is True for a strip in column
+    0 (BC on column 1, interior column 2), False for a strip in column nx-1 (BC on
+    column nx-2, interior column nx-3)."""
+    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
+    if not np.all(mask == mask[:1, :]):                     # mask must be constant along y (x-normal boundary)
+        raise ValueError("outflow mask must be constant along y (x-normal boundary only)")  # reject y-varying masks
+    left = bool(mask[:, 0].all())                           # True if the whole left edge column is solid
+    right = bool(mask[:, -1].all())                         # True if the whole right edge column is solid
+    if left == right:                                       # both or neither edge solid
+        raise ValueError("outflow mask must touch exactly one x-edge (column 0 or column nx-1)")  # reject ambiguous masks
+    if left and mask[:, 1:].any():                         # left strip must be one node thick
+        raise ValueError("outflow mask must be one node thick (only column 0 solid)")  # reject thick left strips
+    if right and mask[:, :-1].any():                        # right strip must be one node thick
+        raise ValueError("outflow mask must be one node thick (only column nx-1 solid)")  # reject thick right strips
+    nx = mask.shape[1]                                      # number of columns
+    if left:                                                # solid strip on the left edge
+        return True, 1, 2                                   # BC column 1, interior column 2
+    return False, nx - 2, nx - 3                             # BC column nx-2, interior column nx-3
+
+
+def _outflow_unknowns(left):
+    """Populations that streamed in from the solid strip at the BC column: directions
+    with c_x = +1 (1, 5, 8) at a left strip, c_x = -1 (3, 6, 7) at a right strip."""
+    return (1, 5, 8) if left else (3, 6, 7)                # incoming directions per side
+
+
+def BCs_outflow_zero_gradient(f, f_post, mask):
+    """Zero-gradient (first-order copy-from-neighbour) open outflow: each unknown
+    population at the BC column is copied from the same population at the interior
+    column, so whatever leaves the interior passes through unchanged. The simplest
+    open boundary, adequate when the outflow is roughly aligned with the boundary
+    normal. x-normal boundaries only (same strip mask convention as the Zou-He BCs)."""
+    left, bc_col, interior_col = _outflow_edge(f, mask)    # validate mask, locate BC and interior columns
+    g = f.copy()                                            # start from the streamed state, overwrite in place
+    for i in _outflow_unknowns(left):                      # only the populations streamed in from the strip
+        g[i, :, bc_col] = f[i, :, interior_col]            # zero normal gradient: copy from the interior column
+    return g                                                # post-boundary state
+
+
+def BCs_outflow_convective(U_c=None):
+    """Convective open outflow as a factory, returning a closure with the standard
+    signature bc(f, f_post, mask) -> g. The condition df/dt + U_c df/dn = 0 is
+    discretized with forward Euler in time and a one-sided upwind difference in space
+    (dt = dx = 1), both at the previous step:
+        f_new[i, bc_col] = f_prev[i, bc_col] - U_c * (f_prev[i, bc_col] - f_prev[i, interior_col])
+    applied only to the populations streamed in from the strip. Notes: (a) the
+    canonical literature form applies the convective condition to the whole outlet
+    column; this implementation deliberately applies it only to the populations
+    streamed in from the strip, for structural consistency with the other BCs in this
+    file; (b) the closure is stateful (previous-step slices kept in a one-element
+    list), so re-running a Simulation reuses the stored state (acceptable for a
+    playground); (c) on the first call, with no stored state, it falls back to the
+    zero-gradient copy; (d) U_c is signed (positive toward +x at a right strip,
+    negative at a left strip), computed adaptively as the interior-column mean u_x
+    when None, and clamped to |U_c| <= 1 for explicit upwind stability; (e) x-normal
+    boundaries only."""
+    state = []                                              # one-element mutable container for the previous-step slices
+    def bc(f, f_post, mask):
+        left, bc_col, interior_col = _outflow_edge(f, mask)  # validate mask, locate BC and interior columns
+        unknowns = _outflow_unknowns(left)                # populations streamed in from the strip
+        g = f.copy()                                        # start from the streamed state, overwrite in place
+        uc = U_c                                            # prescribed convection velocity, if given
+        if uc is None:                                      # adaptive: mean u_x over the interior column
+            rho_col = np.sum(f[:, :, interior_col], axis=0)  # density at the interior column from f
+            ux_col = (f[1] + f[5] + f[8] - f[3] - f[6] - f[7])[:, interior_col] / rho_col  # u_x per row
+            uc = float(np.mean(ux_col))                    # column-averaged u_x as the convection velocity
+        uc = float(np.clip(uc, -1.0, 1.0))                  # clamp |U_c| <= 1 for explicit upwind stability
+        f_bc = np.stack([f[i, :, bc_col] for i in unknowns])     # unknown populations at the BC column now
+        f_int = np.stack([f[i, :, interior_col] for i in unknowns])  # same populations at the interior column now
+        if not state:                                       # first call: no previous state stored
+            new_bc = f_int.copy()                           # fall back to the zero-gradient copy
+        else:                                               # steady calls: convective update from the previous step
+            prev_bc, prev_int = state[0]                    # previous-step BC and interior slices
+            new_bc = prev_bc - uc * (prev_bc - prev_int)     # forward Euler + upwind difference, dt = dx = 1
+        for k, i in enumerate(unknowns):                    # overwrite only the unknown populations
+            g[i, :, bc_col] = new_bc[k]                     # reconstructed populations at the BC column
+        state[:] = [(new_bc, f_int)]                        # store this step's slices as the next step's previous state
+        return g                                            # post-boundary state
+    return bc                                               # stateful closure capturing U_c
