@@ -36,7 +36,7 @@ def save_heatmap(field, path, title, label, cmap="viridis", vlim=None):
     fig.colorbar(mesh, ax=ax, label=label)
     ax.set(title=title, xlabel="x", ylabel="y")
     ax.set_aspect("equal")
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path, dpi=800, bbox_inches="tight")
     plt.close(fig)
 
 

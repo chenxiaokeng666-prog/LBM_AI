@@ -41,7 +41,7 @@ class Config(CaseConfig):
     seed: float = 0.01             # symmetry-breaking u_y seed amplitude, fraction of u_max
     steps: int = 20000
     log_every: int = 100           # samples the probe ~20-25x per shedding period (T ~ 3000-3500 steps)
-    snapshot_every: int = 2000
+    snapshot_every: int = 1000
     outdir: str = "outputs/cylinder"
 
 
