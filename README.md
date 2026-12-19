@@ -53,6 +53,73 @@ preserved, so diagonal populations return to the neighbouring node shifted
 along the wall (axis-aligned walls only; non-axis-aligned masks raise
 `ValueError`).
 
+### Boundary schemes
+
+Every hook in `Simulation.boundaries` shares one contract: the signature is
+`bc(f, f_post, mask)` and it acts **after streaming, on the fluid nodes
+adjacent to a boolean solid mask**, reconstructing the populations that
+streamed in from inside the solid — `f` is the post-streaming state, `f_post`
+the post-collision, pre-streaming state. Solid nodes (the union of all
+boundary masks) are never collided. The schemes, all in
+`lbm_ai/boundaries.py`:
+
+- **No-slip** — `BCs_no_slip(f, f_post, mask)`: half-way bounce-back,
+  `g[opp(i)] = f_post[i]` on the fluid nodes facing a solid in direction
+  `i`; the effective wall planes sit half a lattice spacing outside the
+  solid rows (`H_eff = ny - 2` for full rows, see the Wall-location
+  convention above). Accepts arbitrary boolean solids (rows, disks).
+- **Free-slip** — `BCs_free_slip(f, f_post, mask)`: half-way specular
+  reflection as above; diagonal populations arrive from the neighbour
+  shifted along the wall. The mask must be axis-aligned (constant along x
+  or along y), otherwise `ValueError`.
+- **Periodic** — implied by the `np.roll` streaming; no hook.
+- **Zou-He velocity** — `BCs_velocity_zou_he(u)`, a **factory** returning
+  a `bc(f, f_post, mask)` closure: prescribes `u = (u_x, u_y)` per row
+  (each a scalar or a length-`ny` array; a 1D `u_x` gives a parabolic
+  inlet); density follows from the mass identity with the prescribed
+  `u_x`, the streamwise unknown by non-equilibrium bounce-back against its
+  opposite (`g_1 = f_3 + (2/3) rho u_x` at a left strip), and the two
+  diagonal unknowns from the mass and y-momentum identities.
+- **Zou-He pressure** — `BCs_pressure_zou_he(rho)`, a **factory**: prescribes
+  `rho` per row; `u_x` follows from the mass identity, the diagonals close
+  with `g_5 = f_6 + rho*u_x/6`, `g_8 = f_7 + rho*u_x/6` (left; mirrored on
+  the right).
+- **Zero-gradient outflow** — `BCs_outflow_zero_gradient(f, f_post, mask)`:
+  each unknown population at the boundary column is copied from the same
+  population at the interior column, so whatever leaves the interior passes
+  through unchanged.
+- **Convective outflow** — `BCs_outflow_convective(U_c=None)`, a
+  **factory**: discretizes `df/dt + U_c df/dn = 0` with forward Euler in
+  time and a one-sided upwind difference in space, both at the previous
+  step; `U_c` is signed and computed adaptively as the interior-column mean
+  `u_x` when not given, clamped to `|U_c| <= 1` for explicit upwind
+  stability. The closure is stateful: on the first call it falls back to
+  the zero-gradient copy, and re-running a `Simulation` reuses the stored
+  previous-step state.
+
+Mask contracts, per family:
+
+- **Walls** (no-slip): arbitrary boolean solids.
+- **Free-slip:** axis-aligned masks only (constant along x or along y),
+  else `ValueError`.
+- **Zou-He and outflow:** one-node-thick solid strips, constant along y,
+  flush with exactly one x-edge (column 0 or `nx-1`); the scheme acts on
+  the adjacent fluid column (1 or `nx-2`), and the outflow schemes also
+  read an interior column (2 or `nx-3`). Anything else raises `ValueError`.
+  x-normal boundaries only; y-normal open boundaries do not exist yet.
+
+**Ordering rule:** hooks in `Simulation.boundaries` apply in order, and on
+nodes shared by two masks the **last BC applied wins** — so the cases list
+wall entries before the Zou-He/outflow entries, and the wall/inlet corners
+inherit the open-boundary reconstruction.
+
+**Stability caveat:** Zou-He boundaries lose stability at small `tau`; the
+open-channel cases therefore default to moderate `tau` (0.9 for the
+Poiseuille variants, 0.6 for `cylinder_wake`).
+
+**Future work:** y-normal open boundaries, non-equilibrium extrapolation,
+and interpolated bounce-back for curved walls.
+
 ## Layout
 
 ```
@@ -106,62 +173,16 @@ LBM_AI/
   `collision_operator_BGK()` (the single collision path, with optional
   forcing), `streaming_operator()` (via `np.roll`),
   `macroscopic_observables()` -> `rho, u`.
-- `lbm_ai/boundaries.py` — boundary conditions acting **after streaming, on the
-  fluid nodes adjacent to the boolean solid masks**, reconstructing the
-  populations that streamed in from inside the solid; the call signature is
-  `bc(f, f_post, mask)` with `f` the post-streaming state and `f_post` the
-  post-collision, pre-streaming state. Seven public functions:
-  - `BCs_check_mask(f, mask)` — validates the mask shape against `f` (returns
-    the boolean mask, raises `ValueError` on mismatch).
-  - `BCs_no_slip(f, f_post, mask)` — half-way bounce-back: a population sent
-    toward the wall returns to the same node with the opposite direction.
-  - `BCs_free_slip(f, f_post, mask)` — half-way specular reflection (normal
-    velocity component reverses, tangential is preserved, so diagonal
-    populations arrive from the neighbour shifted along the wall); the mask
-    must be axis-aligned; the wall normal is inferred from it and a
-    non-axis-aligned mask raises `ValueError`.
-  - `BCs_velocity_zou_he(u)` — **factory** returning a closure with the
-    standard `bc(f, f_post, mask)` signature; prescribes `u = (u_x, u_y)` per
-    row (each a scalar or a length-`ny` array; a 1D `u_x` gives a parabolic
-    inlet). Density follows from the mass identity with the prescribed
-    `u_x`; the streamwise unknown closes by non-equilibrium bounce-back
-    against its opposite (`g_1 = f_3 + (2/3) rho u_x` at a left strip); the
-    two diagonal unknowns follow from the mass and y-momentum identities.
-  - `BCs_pressure_zou_he(rho)` — factory; prescribes `rho` per row, `u_x`
-    follows from the mass identity, and the diagonals close with
-    `g_5 = f_6 + rho*u_x/6`, `g_8 = f_7 + rho*u_x/6` (left; mirrored on the
-    right).
-  - `BCs_outflow_zero_gradient(f, f_post, mask)` — each unknown population at
-    the boundary column is copied from the same population one column
-    further inside, so whatever leaves the interior passes through
-    unchanged.
-  - `BCs_outflow_convective(U_c=None)` — factory; discretizes
-    `df/dt + U_c df/dn = 0` with forward Euler in time and a one-sided
-    upwind difference in space, both at the previous step, applied only to
-    the populations streamed in from the strip. `U_c` is signed and computed
-    adaptively as the interior-column mean `u_x` when not given, clamped to
-    `|U_c| <= 1` for explicit upwind stability. The closure is stateful: on
-    the first call it falls back to the zero-gradient copy, and re-running
-    a `Simulation` reuses the stored previous-step state.
-  - Periodic wrap-around in the streaming direction is already implied by
-    `np.roll` and needs no explicit hook.
-
-  Two conventions the code enforces:
-
-  - **Open-boundary mask convention:** Zou-He and outflow masks are
-    one-node-thick solid strips, constant along y, flush with exactly one
-    x-edge (column 0 or `nx-1`). The scheme acts on the adjacent fluid
-    column (1 or `nx-2`); the outflow schemes also read an interior column
-    (2 or `nx-3`). Anything else raises `ValueError`. x-normal boundaries
-    only; y-normal open boundaries do not exist yet.
-  - **Boundary ordering:** hooks in `Simulation.boundaries` apply in order,
-    and where two masks target the same node the **last BC applied wins**.
-    The cases list wall entries before the Zou-He/outflow entries so the
-    wall/inlet corners inherit the open-boundary reconstruction.
-
-  Caveat: Zou-He boundaries lose stability at small `tau`; the open-channel
-  cases therefore default to moderate `tau` (0.9 for the Poiseuille
-  variants, 0.6 for `cylinder_wake`).
+- `lbm_ai/boundaries.py` — the boundary-condition toolbox acting **after
+  streaming, on the fluid nodes adjacent to the boolean solid masks**; the
+  schemes, their closures, the per-family mask contracts, the ordering rule
+  and the stability caveat are documented once in the **Boundary schemes**
+  subsection above. Public functions: `BCs_check_mask(f, mask)` (validates
+  the mask shape against `f`), `BCs_no_slip(f, f_post, mask)`,
+  `BCs_free_slip(f, f_post, mask)`, and the factories
+  `BCs_velocity_zou_he(u)`, `BCs_pressure_zou_he(rho)`,
+  `BCs_outflow_convective(U_c=None)` plus the plain
+  `BCs_outflow_zero_gradient(f, f_post, mask)`.
 
 - `lbm_ai/simulation.py` —
   `Simulation(nx, ny, tau, rho=1.0, force=None, lattice=D2Q9, collide=collision_operator_BGK)`
@@ -207,6 +228,33 @@ LBM_AI/
 - `lbm_ai/cli.py` — `python run.py <case> [--set KEY=VALUE ...] [--plot]`;
   also `python -m lbm_ai.cli ...` and the installed `lbm-run ...` script.
 - `tests/` — pytest suite run in CI by `.github/workflows/tests.yml`.
+
+## Cases
+
+Every case registered in `CASES` (`lbm_ai/cases/__init__.py`) at a glance:
+
+| Case                  | Driving                                                                              | Walls                               | Mass   | Validates against                                                 |
+| --------------------- | ------------------------------------------------------------------------------------ | ----------------------------------- | ------ | ---------------------------------------------------------------- |
+| `poiseuille`          | uniform body force in x                                                              | no-slip top/bottom rows             | closed | analytic parabola, `u_max = F*H_eff^2/(8*nu)`                    |
+| `poiseuille_pressure` | Zou-He pressure inlet `rho_in` + pressure outlet `rho_out`                           | no-slip                             | open   | analytic `u_max = delta_rho*H_eff^2/(24*rho*nu*L)`, `L = nx - 3` |
+| `poiseuille_velocity` | Zou-He parabolic velocity inlet + pressure outlet                                    | no-slip                             | open   | developed centerline equals the prescribed inlet parabola       |
+| `poiseuille_outflow`  | Zou-He parabolic velocity inlet + selectable outflow (`convective` / `zero_gradient`) | no-slip                             | open   | outlet does not distort the developed parabola                  |
+| `cylinder`            | body force, periodic channel                                                        | no-slip walls + circular obstacle   | closed | `Re` and `St` estimated from the wake-probe `u_y` trace          |
+| `cylinder_wake`       | Zou-He uniform velocity inlet + selectable outflow                                   | free-slip walls + circular obstacle | open   | `St` vs empirical `0.212*(1 - 21.2/Re)`                          |
+| `kelvin_helmholtz`    | decaying IC, fully periodic                                                          | none                                | closed | qualitative shear-layer roll-up (KE/enstrophy history)          |
+| `taylor_green`        | decaying IC, fully periodic                                                          | none                                | closed | analytic KE decay rate `2*nu*(kx^2 + ky^2)`                      |
+| `turbulence`          | decaying IC, fully periodic                                                          | none                                | closed | qualitative inverse cascade into larger vortices                |
+| `experiment`          | playground: uniform stream + sine seed IC, no force                                  | no-slip bottom + free-slip top      | closed | none (playground case)                                          |
+
+Mass: "closed" cases conserve total mass (asserted to 1e-9 in
+`tests/test_cases.py`); "open" cases set `OPEN_BOUNDARY = True` in their
+module because their inlets/outlets exchange mass with the reservoir, and
+the test suite exempts them from the mass assertion.
+
+Every case is one module in `lbm_ai/cases/` providing `Config`, `build(cfg)`,
+`diagnostics(sim)`, and optionally `snapshot(sim)` / `finalize(...)`; the time
+loop lives only in `lbm_ai/runner.py`. The `## Demo:` sections below cover
+each case individually.
 
 ## Run
 
@@ -330,6 +378,11 @@ rows), while `u_max` and `mean_ux` — printed and in the `history.csv` columns 
 exclude the solid wall rows, whose populations are boundary garbage rather
 than fluid state.
 
+```
+python run.py poiseuille
+python run.py poiseuille --plot   # prints the analytic comparison, saves flow_contour.png, density_contour.png, velocity_profile.png
+```
+
 Real output of the default run (head/tail):
 
 ```
@@ -369,6 +422,11 @@ and `L = nx - 3` (the spacing between the two boundary columns); `--plot`
 prints this comparison and saves `flow_contour.png`, `density_contour.png`,
 `velocity_profile.png` (analytic parabola overlaid).
 
+```
+python run.py poiseuille_pressure
+python run.py poiseuille_pressure --plot   # prints the analytic comparison, saves flow/density/profile PNGs
+```
+
 These open-channel cases set `OPEN_BOUNDARY = True` in their module: they
 exchange mass with the reservoir through the Zou-He/outflow strips, so
 global mass is **not conserved by design** (`test_cases.py` skips its mass
@@ -386,6 +444,11 @@ prescribed inlet peak; `--plot` prints the comparison, saves
 `flow_contour.png`, `density_contour.png`, `velocity_profile.png`, and
 overlays the prescribed parabola on the measured profile.
 
+```
+python run.py poiseuille_velocity
+python run.py poiseuille_velocity --plot   # prints the centerline comparison, saves flow/density/profile PNGs
+```
+
 ## Demo: velocity-driven channel with open outflow (poiseuille_outflow)
 
 `python run.py poiseuille_outflow` is the same velocity inlet as
@@ -395,6 +458,12 @@ right: `--set outflow=convective` (default) or
 the fully developed parabola; `--plot` prints the centerline comparison,
 saves `flow_contour.png`, `density_contour.png`, `velocity_profile.png`, and
 overlays the prescribed profile.
+
+```
+python run.py poiseuille_outflow
+python run.py poiseuille_outflow --set outflow=zero_gradient   # zero-gradient outlet instead of the default convective one
+python run.py poiseuille_outflow --plot   # prints the centerline comparison, saves flow/density/profile PNGs
+```
 
 ## Demo: flow past a cylinder
 
@@ -409,7 +478,8 @@ time scale. Defaults: `nx=512`, `ny=128`, `tau=0.53` (so `nu = 0.01`),
 `force_x=2.5e-7` (so `u_max ~ 0.05`, Ma ~ 0.09), `radius=10` (blockage
 ~ 16%), for 20000 steps. Above the critical Reynolds number the wake sheds a
 Kármán vortex street of alternating vortices. The run logs
-`mass / u_max / mean_ux / probe_uy` every 100 steps, where `probe_uy` is the
+`mass / u_max / mean_ux / probe_uy` every 100 steps and captures
+velocity/vorticity snapshots every 1000 steps, where `probe_uy` is the
 transverse velocity at the wake centerline probe `(x, y) = (3/4 nx, ny/2)`:
 its oscillation is the shedding evidence. The case uses
 `BCs_no_slip_exact_mass` (defined in `lbm_ai/cases/cylinder.py`), a variant
@@ -451,6 +521,12 @@ trace, compares `St` against the empirical circular-cylinder correlation
 `wake_{vorticity,velocity_x,velocity_y}_<step>.png` per snapshot plus
 `wake_probe.png`.
 
+```
+python run.py cylinder_wake
+python run.py cylinder_wake --set outflow=zero_gradient   # zero-gradient outlet instead of the default convective one
+python run.py cylinder_wake --plot   # prints Re/St estimates, saves wake field PNGs + wake_probe.png
+```
+
 ## Demo: Kelvin-Helmholtz
 
 `python run.py kelvin_helmholtz` runs a 2D Kelvin-Helmholtz instability in a
@@ -458,8 +534,8 @@ fully periodic box (no walls, no body force): two counter-flowing smooth streams
 `u_x(y) = u0*tanh(ny/(2*pi*delta) * sin(2*pi*y/ny))` with shear-layer half-width
 `delta = 4.0` (flat ±u0 plateaus, layers at `y = ny/2` and across the periodic
 `y` wrap), plus a small seed perturbation `u_y(x) = amplitude * sin(4*pi*x/nx)`
-at the most amplified wavelength (mode `m = 2`), with `nx=ny=128`, `tau=0.502`,
-`u0=0.05`, `amplitude=5e-4`, for 3000 steps. It prints mass
+at the most amplified wavelength (mode `m = 2`), with `nx=ny=128`, `tau=0.502`
+(so `nu = 0.00067`), `u0=0.05`, `amplitude=5e-4`, for 3000 steps. It prints mass
 (conserved), kinetic energy, enstrophy, max |u| and max |u_y| every 500 steps,
 and stores velocity/vorticity snapshots at step 0, every 500 steps, and the
 final step.
@@ -478,7 +554,8 @@ validation case, in a fully periodic box (no walls, no body force). The
 single-cell initial condition is
 `u_x = u0*cos(2*pi*x/nx)*sin(2*pi*y/ny)`,
 `u_y = -u0*sin(2*pi*x/nx)*cos(2*pi*y/ny)`, with defaults `nx=ny=64`, `tau=0.8`
-(so `nu = 0.1`), `u0=0.05`, for 2000 steps. It is an exact Navier-Stokes
+(so `nu = 0.1`), `u0=0.05`, for 2000 steps, one log row every 200 steps and
+velocity/vorticity snapshots every 400 steps. It is an exact Navier-Stokes
 solution that decays without changing shape:
 `u(t) = u(0)*exp(-nu*(k_x^2 + k_y^2)*t)` and therefore
 `ke(t) = ke(0)*exp(-2*nu*(k_x^2 + k_y^2)*t)`. The run prints the analytic KE
@@ -510,6 +587,27 @@ speed, enstrophy density, and non-equilibrium `|f - f_eq|`. With `--plot`,
 seven field PNGs are saved per snapshot
 (`turb_{vorticity,okubo_weiss,speed,enstrophy_density,non_equilibrium,velocity_x,velocity_y}_<step>.png`)
 plus `turb_energy.png`.
+
+```
+python run.py turbulence
+python run.py turbulence --plot   # saves the seven field PNGs per snapshot + turb_energy.png
+```
+
+## Demo: experiment (playground)
+
+`python run.py experiment` is a playground/template case for trying out
+boundary-condition and initial-velocity combinations: a uniform stream
+`u0 = 0.05` plus a small sinusoidal `u_y` seed (amplitude 1% of `u0`) over
+a no-slip bottom wall and a free-slip top wall, no body force. Defaults
+`nx=ny=96`, `tau=0.505`, 200 steps, one log row and one snapshot every 10
+steps. It validates nothing — it exists to be copied and modified; `--plot`
+saves the same seven-field snapshots and history plot as the turbulence
+case (`turb_*` PNGs plus `turb_energy.png`).
+
+```
+python run.py experiment
+python run.py experiment --plot
+```
 
 ## License
 
