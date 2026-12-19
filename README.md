@@ -144,13 +144,10 @@ LBM_AI/
 │   ├── plotting.py            # generic plot helpers, lazy matplotlib (Agg)
 │   ├── cli.py                 # argparse + --set overrides + CASES registry dispatch
 │   └── cases/
-│       ├── __init__.py        # CASES registry dict (all ten registered cases)
+│       ├── __init__.py        # CASES registry dict (all seven registered cases)
 │       ├── base.py            # CaseConfig base dataclass (steps, log_every, outdir, plot)
 │       ├── fields.py          # shared periodic-field physics: vorticity, Okubo-Weiss, periodic diagnostics
-│       ├── poiseuille.py      # channel Poiseuille case
-│       ├── poiseuille_pressure.py # pressure-driven channel (Zou-He pressure inlet/outlet)
-│       ├── poiseuille_velocity.py # velocity-driven channel (Zou-He velocity inlet, pressure outlet)
-│       ├── poiseuille_outflow.py  # velocity-driven channel with a selectable open outflow
+│       ├── poiseuille.py      # channel Poiseuille case: driver = force / pressure / velocity, selectable outlet
 │       ├── cylinder.py        # periodic forced channel with a circular obstacle: Kármán vortex street
 │       ├── cylinder_wake.py   # Kármán street in an open channel (Zou-He inlet, open outflow)
 │       ├── kelvin_helmholtz.py # periodic Kelvin-Helmholtz case
@@ -235,10 +232,7 @@ Every case registered in `CASES` (`lbm_ai/cases/__init__.py`) at a glance:
 
 | Case                  | Driving                                                                              | Walls                               | Mass   | Validates against                                                 |
 | --------------------- | ------------------------------------------------------------------------------------ | ----------------------------------- | ------ | ---------------------------------------------------------------- |
-| `poiseuille`          | uniform body force in x                                                              | no-slip top/bottom rows             | closed | analytic parabola, `u_max = F*H_eff^2/(8*nu)`                    |
-| `poiseuille_pressure` | Zou-He pressure inlet `rho_in` + pressure outlet `rho_out`                           | no-slip                             | open   | analytic `u_max = delta_rho*H_eff^2/(24*rho*nu*L)`, `L = nx - 3` |
-| `poiseuille_velocity` | Zou-He parabolic velocity inlet + pressure outlet                                    | no-slip                             | open   | developed centerline equals the prescribed inlet parabola       |
-| `poiseuille_outflow`  | Zou-He parabolic velocity inlet + selectable outflow (`convective` / `zero_gradient`) | no-slip                             | open   | outlet does not distort the developed parabola                  |
+| `poiseuille`          | selectable `driver`: `force` (body force, periodic x), `pressure` (Zou-He `rho_in`/`rho_out`), or `velocity` (Zou-He parabolic inlet + selectable outlet: `pressure` / `convective` / `zero_gradient`) | no-slip top/bottom rows | closed for `force`, open otherwise | analytic parabola per driver (`F*H_eff^2/(8*nu)`, `delta_rho*H_eff^2/(24*rho*nu*L)`); `velocity`: developed centerline equals the prescribed inlet parabola |
 | `cylinder`            | body force, periodic channel                                                        | no-slip walls + circular obstacle   | closed | `Re` and `St` estimated from the wake-probe `u_y` trace          |
 | `cylinder_wake`       | Zou-He uniform velocity inlet + selectable outflow                                   | free-slip walls + circular obstacle | open   | `St` vs empirical `0.212*(1 - 21.2/Re)`                          |
 | `kelvin_helmholtz`    | decaying IC, fully periodic                                                          | none                                | closed | qualitative shear-layer roll-up (KE/enstrophy history)          |
@@ -246,10 +240,12 @@ Every case registered in `CASES` (`lbm_ai/cases/__init__.py`) at a glance:
 | `turbulence`          | decaying IC, fully periodic                                                          | none                                | closed | qualitative inverse cascade into larger vortices                |
 | `experiment`          | playground: uniform stream + sine seed IC, no force                                  | no-slip bottom + free-slip top      | closed | none (playground case)                                          |
 
-Mass: "closed" cases conserve total mass (asserted to 1e-9 in
-`tests/test_cases.py`); "open" cases set `OPEN_BOUNDARY = True` in their
-module because their inlets/outlets exchange mass with the reservoir, and
-the test suite exempts them from the mass assertion.
+Mass: "closed" configurations conserve total mass (asserted to 1e-9 in
+`tests/test_cases.py`); "open" ones exchange mass with the reservoir through
+their inlets/outlets, so global mass is **not conserved by design**, and the
+test suite exempts them (for `poiseuille` this depends on `driver`: `force`
+is closed, `pressure` and `velocity` are open — `test_cases.py` covers every
+driver/outlet combination explicitly).
 
 Every case is one module in `lbm_ai/cases/` providing `Config`, `build(cfg)`,
 `diagnostics(sim)`, and optionally `snapshot(sim)` / `finalize(...)`; the time
@@ -260,10 +256,10 @@ each case individually.
 
 ```
 pip install -r requirements.txt
-python run.py poiseuille                 # channel Poiseuille demo
-python run.py poiseuille_pressure        # pressure-driven channel (Zou-He pressure inlet/outlet)
-python run.py poiseuille_velocity        # velocity-driven channel (Zou-He velocity inlet)
-python run.py poiseuille_outflow         # velocity-driven channel with a selectable open outflow
+python run.py poiseuille                 # channel Poiseuille demo (force-driven, periodic in x)
+python run.py poiseuille --set driver=pressure   # pressure-driven channel (Zou-He pressure inlet/outlet)
+python run.py poiseuille --set driver=velocity   # velocity-driven channel (Zou-He velocity inlet)
+python run.py poiseuille --set driver=velocity --set outflow=zero_gradient   # ... with a selectable open outflow
 python run.py cylinder                   # Kármán vortex street behind a cylinder in a forced channel
 python run.py cylinder_wake              # Kármán vortex street behind a cylinder in an open channel
 python run.py kelvin_helmholtz           # periodic Kelvin-Helmholtz demo
@@ -274,7 +270,7 @@ python run.py poiseuille --set steps=2000 --set nx=32 --set ny=16
 python run.py kelvin_helmholtz --set u0=0.06 --plot
 ```
 
-The case registry is `CASES` in `lbm_ai/cases/__init__.py` (ten registered
+The case registry is `CASES` in `lbm_ai/cases/__init__.py` (seven registered
 cases).
 
 Every run writes its outputs to a fresh timestamped directory under
@@ -345,9 +341,9 @@ python run.py kelvin_helmholtz --plot    # kh_{vorticity,velocity_x,velocity_y}_
 
 Per-case `--plot` outputs:
 
-- `poiseuille`, `poiseuille_pressure`, `poiseuille_velocity`,
-  `poiseuille_outflow`: `flow_contour.png`, `density_contour.png`,
-  `velocity_profile.png` (fluid rows only, reference parabola overlaid).
+- `poiseuille` (every driver/outlet combination): `flow_contour.png`,
+  `density_contour.png`, `velocity_profile.png` (fluid rows only, reference
+  parabola overlaid).
 - `cylinder`: `cyl_{vorticity,velocity_x,velocity_y}_<step>.png` per
   snapshot plus `cylinder_probe.png` (probe `u_y` trace).
 - `cylinder_wake`: `wake_{vorticity,velocity_x,velocity_y}_<step>.png` per
@@ -364,19 +360,24 @@ The Poiseuille `velocity_profile.png` shows the fluid rows only (the solid
 wall rows carry non-physical populations, not fluid state); the flow/density
 heatmaps show the full domain including the walls.
 
-## Demo: channel Poiseuille
+## Demo: channel Poiseuille (poiseuille)
 
-`python run.py poiseuille` runs channel Poiseuille flow: `nx=64`, `ny=32`,
-`tau=0.8` (so `nu = (0.8 - 0.5)/3 = 0.1`), `rho=1.0`, periodic in x,
-no-slip at the top/bottom walls (boolean mask rows, half-way bounce-back),
-constant body force `F_x = 1e-5` per node, for `N = 5000` steps, initialized
-at the analytic profile with the effective height `H_eff = ny - 2`. Each run
-prints one `step / mass / u_max / mean_ux` row every 500 steps and writes
+`python run.py poiseuille` runs channel Poiseuille flow with a selectable
+driving mechanism via `--set driver=...`. All modes share `nx=64`, `ny=32`,
+`tau=0.9` (so `nu = (0.9 - 0.5)/3 = 0.1333`; moderate tau because Zou-He
+loses stability at small tau), `rho=1.0`, no-slip top/bottom walls (boolean
+mask rows, half-way bounce-back), `N = 20000` steps and one log row every
+1000 steps. Each run writes
 `outputs/poiseuille/<timestamp>/{history.csv, config.json, final.npz}`.
-`mass` is the conserved total over the whole grid (including the solid wall
-rows), while `u_max` and `mean_ux` — printed and in the `history.csv` columns —
-exclude the solid wall rows, whose populations are boundary garbage rather
-than fluid state.
+`mass` is the conserved-or-not total over the whole grid (including the
+solid wall rows), while `u_max` and `mean_ux` — printed and in the
+`history.csv` columns — exclude the solid wall rows, whose populations are
+boundary garbage rather than fluid state.
+
+### driver=force (default)
+
+Periodic in x, constant body force `force_x = 1e-5` per node, initialized
+at the analytic profile with the effective height `H_eff = ny - 2`.
 
 ```
 python run.py poiseuille
@@ -386,18 +387,17 @@ python run.py poiseuille --plot   # prints the analytic comparison, saves flow_c
 Real output of the default run (head/tail):
 
 ```
-step=0.000000e+00  mass=2.048000e+03  u_max=1.123750e-02  mean_ux=7.504167e-03
-step=5.000000e+02  mass=2.048000e+03  u_max=1.123052e-02  mean_ux=7.495562e-03
+step=0.000000e+00  mass=2.048000e+03  u_max=8.428125e-03  mean_ux=5.628125e-03
 ...
-step=5.000000e+03  mass=2.048000e+03  u_max=1.122603e-02  mean_ux=7.492687e-03
+step=2.000000e+04  mass=2.048000e+03  u_max=8.421750e-03  mean_ux=5.621750e-03
 ```
 
 Total mass is conserved exactly, and the steady profile is parabolic with the
 analytic centerline `u_max = F H_eff^2/(8 nu)`, `H_eff = ny - 2` (see the
-Wall-location convention above): `1e-5 * 30^2 / (8 * 0.1) = 0.011250`, within
-0.2% of the measured `0.011226` (the small deficit is discrete sampling of
-the parabola vertex at half-integer row positions); `--plot` prints this
-comparison and saves the profile with the analytic parabola
+Wall-location convention above): `1e-5 * 30^2 / (8 * 0.13333) = 0.0084375`,
+within 0.2% of the measured `0.0084218` (the small deficit is discrete
+sampling of the parabola vertex at half-integer row positions); `--plot`
+prints this comparison and saves the profile with the analytic parabola
 `u_analytic(y) = u_max * (1 - ((y - y_c)/(H_eff/2))^2)` overlaid as a dashed
 reference (computed from the case constants only, not fitted to the data).
 
@@ -409,61 +409,43 @@ from lbm_ai.boundaries import BCs_free_slip
 sim.boundaries = [(sim.wall, BCs_free_slip)]
 ```
 
-## Demo: pressure-driven channel (poiseuille_pressure)
+### driver=pressure
 
-`python run.py poiseuille_pressure` runs channel Poiseuille flow driven
-purely by Zou-He pressure boundaries — no body force: a pressure inlet
-`rho_in = 1.005` on the left, a pressure outlet `rho_out = 0.995` on the
-right, no-slip top/bottom walls. Defaults `nx=64`, `ny=32`, `tau=0.9` (so
-`nu = 0.1333`; moderate tau because Zou-He loses stability at small tau),
-20000 steps, one log row every 1000 steps. The steady centerline matches the
-analytic `u_max = delta_rho * H_eff^2 / (24*rho*nu*L)` with `H_eff = ny - 2`
+Driven purely by Zou-He pressure boundaries — no body force: a pressure
+inlet `rho_in = 1.005` on the left, a pressure outlet `rho_out = 0.995` on
+the right. The steady centerline matches the analytic
+`u_max = delta_rho * H_eff^2 / (24*rho*nu*L)` with `H_eff = ny - 2`
 and `L = nx - 3` (the spacing between the two boundary columns); `--plot`
 prints this comparison and saves `flow_contour.png`, `density_contour.png`,
 `velocity_profile.png` (analytic parabola overlaid).
 
 ```
-python run.py poiseuille_pressure
-python run.py poiseuille_pressure --plot   # prints the analytic comparison, saves flow/density/profile PNGs
+python run.py poiseuille --set driver=pressure
+python run.py poiseuille --set driver=pressure --plot   # prints the analytic comparison, saves flow/density/profile PNGs
 ```
 
-These open-channel cases set `OPEN_BOUNDARY = True` in their module: they
-exchange mass with the reservoir through the Zou-He/outflow strips, so
-global mass is **not conserved by design** (`test_cases.py` skips its mass
-assertion for exactly these cases).
+### driver=velocity
 
-## Demo: velocity-driven channel (poiseuille_velocity)
-
-`python run.py poiseuille_velocity` runs the channel driven by a Zou-He
-parabolic velocity inlet on the left (peak `u_max = 0.05`, the same
-`H_eff = ny - 2` convention), a Zou-He pressure outlet (`rho_out = 1.0`) on
-the right, no-slip walls, no body force. Same grid/tau/steps as
-`poiseuille_pressure` (`nx=64`, `ny=32`, `tau=0.9`, 20000 steps, log every
-1000). The check is that the developed centerline velocity equals the
-prescribed inlet peak; `--plot` prints the comparison, saves
+Driven by a Zou-He parabolic velocity inlet on the left (peak
+`u_max = 0.05`, the same `H_eff = ny - 2` convention), no body force. The
+outlet scheme on the right is selectable: `--set outflow=pressure` (a Zou-He
+pressure outlet at `rho_out = 1.0`, the default), `convective` or
+`zero_gradient`. The check is that the developed centerline velocity equals
+the prescribed inlet peak and that the outlet does not distort the fully
+developed parabola; `--plot` prints the centerline comparison, saves
 `flow_contour.png`, `density_contour.png`, `velocity_profile.png`, and
 overlays the prescribed parabola on the measured profile.
 
 ```
-python run.py poiseuille_velocity
-python run.py poiseuille_velocity --plot   # prints the centerline comparison, saves flow/density/profile PNGs
+python run.py poiseuille --set driver=velocity
+python run.py poiseuille --set driver=velocity --set outflow=zero_gradient   # zero-gradient outlet instead of the default pressure one
+python run.py poiseuille --set driver=velocity --plot   # prints the centerline comparison, saves flow/density/profile PNGs
 ```
 
-## Demo: velocity-driven channel with open outflow (poiseuille_outflow)
-
-`python run.py poiseuille_outflow` is the same velocity inlet as
-`poiseuille_velocity` but with a **selectable open outlet scheme** on the
-right: `--set outflow=convective` (default) or
-`--set outflow=zero_gradient`. The check is that the outlet does not distort
-the fully developed parabola; `--plot` prints the centerline comparison,
-saves `flow_contour.png`, `density_contour.png`, `velocity_profile.png`, and
-overlays the prescribed profile.
-
-```
-python run.py poiseuille_outflow
-python run.py poiseuille_outflow --set outflow=zero_gradient   # zero-gradient outlet instead of the default convective one
-python run.py poiseuille_outflow --plot   # prints the centerline comparison, saves flow/density/profile PNGs
-```
+The pressure- and velocity-driven modes exchange mass with the reservoir
+through the Zou-He/outflow strips, so global mass is **not conserved by
+design** (`test_cases.py` covers every driver/outlet combination and asserts
+mass conservation only for `driver=force`).
 
 ## Demo: flow past a cylinder
 
