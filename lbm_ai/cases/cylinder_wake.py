@@ -23,17 +23,17 @@ OUTFLOWS = {"convective": lambda cfg: BCs_outflow_convective(),  # scheme name -
 
 @dataclass
 class Config(CaseConfig):
-    nx: int = 200
-    ny: int = 64
-    tau: float = 0.6              # nu = 0.0333; Re = u*D/nu ~ 60 with u = 0.1, D = 20
+    nx: int = 400
+    ny: int = 128
+    tau: float = 0.55              # nu = 0.0333; Re = u*D/nu ~ 60 with u = 0.1, D = 20
     rho: float = 1.0
     u_in: float = 0.1             # uniform inlet velocity (Ma ~ 0.17, low-Mach)
-    radius: float = 10.0         # cylinder radius; D = 20
+    radius: float = 20.0         # cylinder radius; D = 20
     seed: float = 0.01           # symmetry-breaking u_y seed amplitude, fraction of u_in
     outflow: str = "convective"  # outlet scheme: "convective" (default, adaptive U_c) or "zero_gradient"
-    steps: int = 20000
-    log_every: int = 10           # samples the probe ~140x per shedding period (T ~ 1400 steps)
-    snapshot_every: int = 4000
+    steps: int = 14000
+    log_every: int = 100           # samples the probe ~28x per shedding period (T ~ 1400 steps)
+    snapshot_every: int = 100
     outdir: str = "outputs/cylinder_wake"
 
 

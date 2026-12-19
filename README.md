@@ -489,7 +489,9 @@ step=0  mass=2.048000e+03  u_max=8.428125e-03  mean_ux=5.628125e-03
 step=20000  mass=2.048000e+03  u_max=8.421750e-03  mean_ux=5.621750e-03
 ```
 
-Total mass is conserved exactly, and the steady profile is parabolic with the
+Total mass drifts by only ~1e-12 relative over the default run (the
+`mass` column stays 2.048000e+03 to print precision — floating-point
+round-off, not exact conservation), and the steady profile is parabolic with the
 analytic centerline `u_max = F H_eff^2/(8 nu)`, `H_eff = ny - 2` (see the
 Wall-location convention above): `1e-5 * 30^2 / (8 * 0.13333) = 0.0084375`,
 within 0.2% of the measured `0.0084218` (the small deficit is discrete
@@ -580,14 +582,21 @@ python run.py cylinder --plot   # also saves cell-colored vorticity/u_x/u_y snap
 With `--plot`, the run prints the estimated `Re = U*D/nu` and
 `St = f*D/U` (shedding frequency `f` from zero crossings of the probe trace
 in the developed second half of the history, `U` the developed mean
-through-flow velocity) — with the defaults `Re ~ 50-60` and
-`St ~ 0.1-0.2` (the St estimate requires a developed wake: the shedding
-period is T ~ 3000-3500 steps on the defaults, so 20000 steps covers only a
-few periods) — and saves vorticity/u_x/u_y snapshots plus
+through-flow velocity) — with the defaults the measured values are
+`Re = 54` (`U = 0.027`) and `St ~ 0.19` (the St estimate requires a
+developed wake: the shedding period is T ~ 3000-4000 steps on the
+defaults, so 20000 steps covers only ~5 periods; the higher unobstructed-
+channel estimate `Re ~ 66` from the analytic profile does not survive the
+wake's drag) — and saves vorticity/u_x/u_y snapshots plus
 `cylinder_probe.png`. Caveats: the boolean mask makes a staircase cylinder,
 the periodic channel lets the wake wrap into the upstream flow, and the
 shared periodic vorticity is qualitative at the wall-adjacent rows. If
-`St = 0`, the flow is sub-critical: raise `force_x` or lower `tau`.
+`St = 0`, the flow is *probably* sub-critical (raise `force_x` or lower
+`tau`) — but a zero can also mean the wake is still under-developed or the
+probe trace under-sampled: the estimate needs a developed wake and several
+shedding periods inside the logged window (the defaults cover only ~5),
+so before changing parameters, run longer and check whether the probe
+trace is actually oscillating.
 
 ## Demo: cylinder wake in an open channel (cylinder_wake)
 
@@ -643,11 +652,14 @@ single-cell initial condition is
 velocity/vorticity snapshots every 400 steps. It is an exact Navier-Stokes
 solution that decays without changing shape:
 `u(t) = u(0)*exp(-nu*(k_x^2 + k_y^2)*t)` and therefore
-`ke(t) = ke(0)*exp(-2*nu*(k_x^2 + k_y^2)*t)`. The run prints the analytic KE
-decay rate `2*nu*(k_x^2 + k_y^2)` against the rate fitted from the logged
-history; they agree within a few percent (the residual is the finite-Mach,
-finite-tau BGK bulk-viscosity error), exactly like the Poiseuille case compares
-`u_max` against the analytic parabola.
+`ke(t) = ke(0)*exp(-2*nu*(k_x^2 + k_y^2)*t)`. With `--plot`, the run prints
+the analytic KE decay rate `2*nu*(k_x^2 + k_y^2)` against the rate fitted
+from the logged history (on the defaults: analytic 3.855314e-03 vs fitted
+3.856628e-03, agreeing within 0.04% — the residual is the finite-Mach,
+finite-tau BGK bulk-viscosity error) and the field-level check
+`max |u_sim - u_analytic|` against the exact Navier-Stokes solution at
+`t = steps` (2.3e-06 on the defaults, `u0 = 0.05`), exactly like the
+Poiseuille case compares `u_max` against the analytic parabola.
 
 ```
 python run.py taylor_green

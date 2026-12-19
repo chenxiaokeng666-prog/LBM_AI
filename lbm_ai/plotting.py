@@ -36,7 +36,7 @@ def save_heatmap(field, path, title, label, cmap="viridis", vlim=None):
     fig.colorbar(mesh, ax=ax, label=label)
     ax.set(title=title, xlabel="x", ylabel="y")
     ax.set_aspect("equal")
-    fig.savefig(path, dpi=800, bbox_inches="tight")
+    fig.savefig(path, dpi=450, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -53,7 +53,7 @@ def save_profile(x_values, y_values, path, title, xlabel, ylabel, ref_y=None, re
         ax.legend()  # distinguish the two curves whenever a reference is shown
     ax.set(title=title, xlabel=xlabel, ylabel=ylabel)
     ax.grid(True)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path, dpi=450, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -68,5 +68,5 @@ def save_history(history, keys, path, title, xlabel="step"):
     ax.set(title=title, xlabel=xlabel, ylabel="")
     ax.legend()
     ax.grid(True)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path, dpi=450, bbox_inches="tight")
     plt.close(fig)

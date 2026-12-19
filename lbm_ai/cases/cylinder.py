@@ -20,7 +20,7 @@ from .fields import save_flow_snapshots, shedding_estimates, vorticity  # shared
 class Config(CaseConfig):
     nx: int = 512
     ny: int = 128
-    tau: float = 0.53              # nu = 0.01; Re ~ 65-100 with the default force and radius
+    tau: float = 0.53              # nu = 0.01; measured Re ~ 54 on the defaults (the unobstructed-channel estimate ~66 drops once the wake's drag develops)
     rho: float = 1.0
     force_x: float = 2.5e-7        # sustains u_max ~ 0.05 (Ma ~ 0.09) in the unobstructed channel
     radius: float = 10.0           # obstacle radius in lattice units (D = 20, blockage ~ 16%)
@@ -83,7 +83,7 @@ def finalize(sim, history, snapshots, cfg, outdir):
     U, Re, f, St = shedding_estimates(history, cfg.log_every, D, sim.nu)  # shared wake estimates
     print(f"Re = U*D/nu = {Re:.1f} (U = {U:.6f}, D = {D:.0f}, nu = {sim.nu:.4f}); "
           f"shedding f = {f:.3e} per step, St = f*D/U = {St:.3f} "
-          f"(St = 0 means sub-critical: raise force_x or lower tau)")  # the measurement of this case
+          f"(St = 0: sub-critical, or an under-developed/under-sampled wake — run longer to distinguish)")  # the measurement of this case
     n = save_flow_snapshots(snapshots, outdir, "cyl")       # shared vorticity/u_x/u_y PNGs per snapshot
     plotting.save_history(history, ["probe_uy", "mean_ux"],
                           os.path.join(outdir, "cylinder_probe.png"),
