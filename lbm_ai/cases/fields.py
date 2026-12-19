@@ -1,5 +1,7 @@
 """Shared periodic-field physics for case modules (fields computed with periodic
-central differences, valid in fully periodic boxes)."""
+central differences, valid in fully periodic boxes) and shared wake-case helpers."""
+
+import os
 
 import numpy as np  # array math for the periodic differences
 
@@ -40,3 +42,40 @@ def periodic_diagnostics(sim):
         "u_max": float(speed.max()),                     # peak speed
         "uy_max": float(np.abs(u[1]).max()),             # peak |u_y|
     }
+
+
+def shedding_estimates(history, log_every, D, nu):
+    """Developed-window through-flow velocity, Reynolds number, shedding frequency
+    and Strouhal number from a wake-probe history: U is the mean u_x over the second
+    half of the history, f comes from the zero crossings of the evenly sampled
+    probe-uy trace there (two crossings per cycle), St = f*D/U.
+    Returns (U, Re, f, St); f and St are 0 when the trace has no crossings or span."""
+    developed = history[len(history) // 2:]                 # developed window: the wake needs time to reach the street
+    U = float(np.mean([row["mean_ux"] for row in developed]))  # developed mean through-flow velocity
+    Re = U * D / nu                                        # cylinder Reynolds number
+    even = [(row["step"], row["probe_uy"]) for row in developed
+            if row["step"] % log_every == 0 and row["step"] > 0]  # evenly spaced probe samples
+    crossings = sum(1 for (_, a), (_, b) in zip(even, even[1:]) if a * b < 0.0)  # zero crossings of the probe trace
+    span = even[-1][0] - even[0][0] if len(even) > 1 else 0  # sampled time span in steps
+    f = crossings / 2.0 / span if span > 0 else 0.0         # shedding frequency, cycles per step
+    St = f * D / U if U > 0.0 else 0.0                     # Strouhal number
+    return U, Re, f, St
+
+
+def save_flow_snapshots(snapshots, outdir, prefix):
+    """Save the standard vorticity/u_x/u_y cell-colored PNGs per snapshot (keys
+    "step", "velocity", "vorticity"), with the vorticity color limit shared across
+    frames for comparability. Returns the number of snapshots written."""
+    from .. import plotting                                 # lazy: matplotlib is an optional dependency
+    n = len(snapshots["step"])
+    omega_lim = max((float(np.max(np.abs(snapshots["vorticity"][i]))) for i in range(n)),
+                    default=0.0)                            # shared +/- limit for frame comparability
+    for idx, step in enumerate(snapshots["step"]):           # cell-colored fields per snapshot
+        for name, field, label, cmap, vlim in (
+            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", omega_lim),
+            ("velocity_x", snapshots["velocity"][idx][0], "u_x", "coolwarm", None),
+            ("velocity_y", snapshots["velocity"][idx][1], "u_y", "coolwarm", None),
+        ):
+            plotting.save_heatmap(field, os.path.join(outdir, f"{prefix}_{name}_{step}.png"),
+                                  f"{label} at step {step}", label, cmap=cmap, vlim=vlim)
+    return n

@@ -146,8 +146,8 @@ def finalize(sim, history, snapshots, cfg, outdir):
     plotting.save_heatmap(rho, os.path.join(outdir, "density_contour.png"),
                           "Density, full domain", "rho", cmap="plasma")
     fluid_rows = ~sim.wall[:, x_col]                 # fluid rows in that column
-    plotting.save_profile(np.arange(cfg.ny)[fluid_rows], u[0, :, x_col][fluid_rows],
+    plotting.save_profile(u[0, :, x_col][fluid_rows], np.arange(cfg.ny)[fluid_rows],
                           os.path.join(outdir, "velocity_profile.png"),
                           "Centerline velocity u_x(y), fluid rows", "u_x", "y",
-                          ref_x=ref[fluid_rows], ref_label=ref_label)  # overlay the reference on the same rows
+                          ref_y=ref[fluid_rows], ref_label=ref_label)  # overlay the reference on the same rows
     print(f"saved flow_contour.png, density_contour.png, velocity_profile.png in {outdir}")

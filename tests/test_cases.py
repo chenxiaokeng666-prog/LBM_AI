@@ -53,3 +53,26 @@ def test_poiseuille_mode_validation(kwargs):
     case = CASES["poiseuille"]
     with pytest.raises(ValueError):
         case.Config(nx=16, ny=16, steps=20, log_every=10, outdir="outputs/unused", **kwargs)
+
+
+def test_poiseuille_pressure_analytic(tmp_path):
+    """The pressure-driven channel reaches the analytic steady parabola: the
+    developed centerline matches u_max = delta_rho*H_eff^2/(24*rho*nu*L) with
+    H_eff = ny - 2 and L = nx - 3, and the Zou-He pressure closure's
+    zero-tangential-velocity contract keeps u_y negligible. A real physics check
+    beyond the smoke test: the faulty opposite-pair diagonal closure missed the
+    analytic value by ~7% and left max |u_y| ~ 1e-2."""
+    case = CASES["poiseuille"]
+    cfg = case.Config(nx=32, ny=16, steps=15000, log_every=1000,
+                      driver="pressure", rho_in=1.005, rho_out=0.995,
+                      outdir=str(tmp_path / "poiseuille_pressure"))
+    sim, history, snapshots = run_case(case, cfg)
+    rho, u, u_max, mean_ux = sim.flow_observables()
+    H_eff = cfg.ny - 2  # wall planes half a lattice spacing outside the solid rows
+    L = cfg.nx - 3  # spacing between the two boundary columns
+    u_analytic = (cfg.rho_in - cfg.rho_out) * H_eff ** 2 / (24.0 * cfg.rho * sim.nu * L)
+    assert abs(u_max - u_analytic) / u_analytic < 0.02  # steady state within 2%
+    fluid = np.ones((cfg.ny, cfg.nx), dtype=bool)
+    for mask, _ in sim.boundaries:  # union of all boundary masks = the solid nodes
+        fluid &= ~mask
+    assert np.max(np.abs(u[1][fluid])) < 1e-3  # tangential velocity stays negligible

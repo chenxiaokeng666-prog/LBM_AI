@@ -1,10 +1,12 @@
 """Tests for boundary conditions on boolean masks: shape checks, half-way
-bounce-back reconstruction, half-way specular reflection."""
+bounce-back reconstruction, half-way specular reflection, Zou-He moment identities."""
 
 import numpy as np
 import pytest
 
-from lbm_ai.boundaries import BCs_check_mask, BCs_free_slip, BCs_no_slip
+from lbm_ai.boundaries import (BCs_check_mask, BCs_free_slip, BCs_no_slip,
+                               BCs_pressure_zou_he, BCs_velocity_zou_he)
+from lbm_ai.core import macroscopic_observables
 
 
 def test_check_mask_wrong_shape_raises():
@@ -98,3 +100,38 @@ def test_free_slip_non_axis_aligned_mask_raises():
     mask[5, 6] = True  # scattered cells: constant along neither axis
     with pytest.raises(ValueError):
         BCs_free_slip(f, f_post, mask)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_zou_he_velocity_prescribes_u_moments(side):
+    """On a synthetic non-equilibrium field the Zou-He velocity closure reproduces
+    the prescribed (u_x, u_y) from the macroscopic moments to machine precision:
+    the mass identity fixes rho given u_x, and the diagonal closure satisfies the
+    y-momentum identity."""
+    rng = np.random.default_rng(4)
+    f = rng.uniform(0.05, 1.0, size=(9, 6, 8))  # arbitrary non-equilibrium state
+    mask = np.zeros((6, 8), dtype=bool)
+    mask[:, 0 if side == "left" else -1] = True  # one-node strip on the edge
+    col = 1 if side == "left" else 6  # the fluid column the BC acts on
+    g = BCs_velocity_zou_he((0.03, 0.01))(f, f.copy(), mask)
+    _, u = macroscopic_observables(g)
+    assert np.max(np.abs(u[0, :, col] - 0.03)) < 1e-12  # prescribed u_x, exactly
+    assert np.max(np.abs(u[1, :, col] - 0.01)) < 1e-12  # prescribed u_y, exactly
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_zou_he_pressure_prescribes_rho_and_zero_tangential_velocity(side):
+    """On a synthetic non-equilibrium field the Zou-He pressure closure reproduces
+    the prescribed rho exactly and enforces the zero-tangential-velocity contract
+    u_y = 0 exactly: the diagonals close from the mass and y-momentum identities.
+    (An opposite-pair closure f5 = f6 + rho*u_x/6 conserved rho but left
+    |u_y| ~ 0.06 on this kind of field, biasing the pressure-driven channel.)"""
+    rng = np.random.default_rng(5)
+    f = rng.uniform(0.05, 1.0, size=(9, 6, 8))  # arbitrary non-equilibrium state
+    mask = np.zeros((6, 8), dtype=bool)
+    mask[:, 0 if side == "left" else -1] = True  # one-node strip on the edge
+    col = 1 if side == "left" else 6  # the fluid column the BC acts on
+    g = BCs_pressure_zou_he(1.3)(f, f.copy(), mask)
+    rho, u = macroscopic_observables(g)
+    assert np.max(np.abs(rho[:, col] - 1.3)) < 1e-12  # prescribed rho, exactly
+    assert np.max(np.abs(u[1, :, col])) < 1e-12  # zero tangential velocity, exactly

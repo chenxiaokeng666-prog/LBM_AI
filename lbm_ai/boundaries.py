@@ -27,6 +27,23 @@ def BCs_no_slip(f, f_post, mask):
     return g                                                # post-boundary state
 
 
+def BCs_no_slip_exact_mass(f, f_post, mask):
+    """Half-way bounce-back with exact global-mass bookkeeping: the fluid update is
+    identical to BCs_no_slip, and the hook's net mass change is subtracted from the
+    solid nodes' rest populations. This keeps the *global* mass sum exact, but it is
+    bookkeeping — the compensating amount is parked in solid rest populations that
+    the fluid never reads (rest populations do not stream, solid nodes are not
+    collided, and hooks only write fluid nodes) — not a direct conservation of the
+    fluid mass itself."""
+    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
+    g = BCs_no_slip(f, f_post, mask)                        # the usual half-way bounce-back on the fluid nodes
+    delta = float(g.sum() - f.sum())                        # net mass the hook injected into the fluid
+    n = int(mask.sum())                                     # number of solid nodes in the mask
+    if n:                                                   # guard: an empty mask injects nothing
+        g[0, mask] -= delta / n                            # park the opposite amount in the solid rest populations
+    return g                                                # post-boundary state, global mass unchanged
+
+
 def BCs_free_slip(f, f_post, mask):
     """Half-way specular reflection on fluid nodes next to an axis-aligned wall:
     the normal velocity component reverses, the tangential component is preserved."""
@@ -55,24 +72,25 @@ def BCs_free_slip(f, f_post, mask):
     return g                                                 # post-boundary state
 
 
-def _zou_he_edge(f, mask):
-    """Validate a Zou-He mask and locate the boundary column: the mask must be a
-    one-node-thick solid strip, constant along y, flush with exactly one x-edge.
-    Returns (left, col): left is True for a strip in column 0 (BC acts on column 1),
-    False for a strip in column nx-1 (BC acts on column nx-2)."""
+def _edge_strip(f, mask, what):
+    """Validate an x-normal edge-strip solid mask and locate its side: the mask must
+    be a one-node-thick solid strip, constant along y, flush with exactly one x-edge
+    (column 0 or column nx-1). Returns (left, col): left is True for a strip in
+    column 0 (the BC acts on the adjacent fluid column 1), False for a strip in
+    column nx-1 (BC on column nx-2). Shared by the Zou-He and outflow schemes;
+    `what` names the family in the error messages."""
     mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
     if not np.all(mask == mask[:1, :]):                     # mask must be constant along y (x-normal boundary)
-        raise ValueError("Zou-He mask must be constant along y (x-normal boundary only)")  # reject y-varying masks
+        raise ValueError(f"{what} mask must be constant along y (x-normal boundary only)")  # reject y-varying masks
     left = bool(mask[:, 0].all())                            # True if the whole left edge column is solid
     right = bool(mask[:, -1].all())                          # True if the whole right edge column is solid
     if left == right:                                        # both or neither edge solid
-        raise ValueError("Zou-He mask must touch exactly one x-edge (column 0 or column nx-1)")  # reject ambiguous masks
+        raise ValueError(f"{what} mask must touch exactly one x-edge (column 0 or column nx-1)")  # reject ambiguous masks
     if left and mask[:, 1:].any():                          # left strip must be one node thick
-        raise ValueError("Zou-He mask must be one node thick (only column 0 solid)")  # reject thick left strips
+        raise ValueError(f"{what} mask must be one node thick (only column 0 solid)")  # reject thick left strips
     if right and mask[:, :-1].any():                         # right strip must be one node thick
-        raise ValueError("Zou-He mask must be one node thick (only column nx-1 solid)")  # reject thick right strips
-    col = 1 if left else mask.shape[1] - 2                   # fluid column adjacent to the solid strip
-    return left, col                                         # which side, and where the BC acts
+        raise ValueError(f"{what} mask must be one node thick (only column nx-1 solid)")  # reject thick right strips
+    return left, (1 if left else mask.shape[1] - 2)          # which side, and the adjacent fluid column the BC acts on
 
 
 def BCs_velocity_zou_he(u):
@@ -87,7 +105,7 @@ def BCs_velocity_zou_he(u):
     node: list wall entries before the Zou-He entries in Simulation.boundaries so the
     corners inherit the Zou-He reconstruction. Zou-He loses stability at small tau."""
     def bc(f, f_post, mask):
-        left, col = _zou_he_edge(f, mask)                   # validate mask, locate the boundary column
+        left, col = _edge_strip(f, mask, "Zou-He")           # validate mask, locate the boundary column
         ny = mask.shape[0]                                  # number of rows the profile spans
         ux = np.broadcast_to(np.asarray(u[0], dtype=float), (ny,))  # prescribed u_x per row (scalar or length ny)
         uy = np.broadcast_to(np.asarray(u[1], dtype=float), (ny,))  # prescribed u_y per row (scalar or length ny)
@@ -115,12 +133,17 @@ def BCs_pressure_zou_he(rho):
     """Zou-He pressure boundary (open-channel inlet/outlet) as a factory: rho is a
     scalar or a 1D array of length ny. Returns a closure with the standard signature
     bc(f, f_post, mask) -> g. Mask convention and corner handling are identical to
-    BCs_velocity_zou_he; the density is prescribed and u_x follows from the mass
-    identity, with the diagonal closures f5 = f6 + rho*u_x/6, f8 = f7 + rho*u_x/6
-    (left) and f6 = f5 - rho*u_x/6, f7 = f8 - rho*u_x/6 (right). x-normal only;
-    Zou-He loses stability at small tau."""
+    BCs_velocity_zou_he; the density is prescribed, u_x follows from the mass
+    identity, g_1 = f_3 + (2/3) rho u_x by non-equilibrium bounce-back, and the two
+    diagonal unknowns close from the mass and y-momentum identities with the
+    standard zero-tangential-velocity contract u_y = 0: f_5 + f_8 from mass and
+    f_5 - f_8 = (f_4 - f_2) + (f_7 - f_6) at a left strip (f_6 - f_7 = (f_4 - f_2)
+    + (f_8 - f_5) mirrored at a right strip). An earlier opposite-pair closure
+    (f_5 = f_6 + rho*u_x/6, f_8 = f_7 + rho*u_x/6) conserved density to machine
+    precision but silently injected tangential momentum, biasing the pressure-driven
+    channel by several percent. x-normal only; Zou-He loses stability at small tau."""
     def bc(f, f_post, mask):
-        left, col = _zou_he_edge(f, mask)                   # validate mask, locate the boundary column
+        left, col = _edge_strip(f, mask, "Zou-He")           # validate mask, locate the boundary column
         ny = mask.shape[0]                                  # number of rows the profile spans
         r = np.broadcast_to(np.asarray(rho, dtype=float), (ny,))  # prescribed rho per row (scalar or length ny)
         g = f.copy()                                         # start from the streamed state, overwrite in place
@@ -128,38 +151,19 @@ def BCs_pressure_zou_he(rho):
         if left:                                             # solid at x-1: unknown incoming populations are 1, 5, 8
             ux = 1.0 - (f0 + f2 + f4 + 2.0 * (f3 + f6 + f7)) / r  # u_x from the mass identity with prescribed rho
             g[1, :, col] = f3 + (2.0 / 3.0) * r * ux          # Zou-He closure: non-equilibrium bounce-back of f1 vs f3
-            g[5, :, col] = f6 + r * ux / 6.0                 # diagonal closure with c_y = +1
-            g[8, :, col] = f7 + r * ux / 6.0                 # diagonal closure with c_y = -1
+            s = r - (f0 + f2 + f3 + f4 + f6 + f7) - g[1, :, col]  # f5 + f8 from the mass identity
+            d = - (f2 - f4) - (f6 - f7)                      # f5 - f8 from the y-momentum identity with u_y = 0
+            g[5, :, col] = 0.5 * (s + d)                     # diagonal with c_y = +1
+            g[8, :, col] = 0.5 * (s - d)                     # diagonal with c_y = -1
         else:                                                # solid at x+1: unknown incoming populations are 3, 6, 7
             ux = (f0 + f2 + f4 + 2.0 * (f1 + f5 + f8)) / r - 1.0  # u_x from the mass identity with prescribed rho
             g[3, :, col] = f1 - (2.0 / 3.0) * r * ux          # Zou-He closure: non-equilibrium bounce-back of f3 vs f1
-            g[6, :, col] = f5 - r * ux / 6.0                 # diagonal closure with c_y = +1
-            g[7, :, col] = f8 - r * ux / 6.0                 # diagonal closure with c_y = -1
+            s = r - (f0 + f1 + f2 + f4 + f5 + f8) - g[3, :, col]  # f6 + f7 from the mass identity
+            d = - (f2 - f4) - (f5 - f8)                      # f6 - f7 from the y-momentum identity with u_y = 0
+            g[6, :, col] = 0.5 * (s + d)                     # diagonal with c_y = +1
+            g[7, :, col] = 0.5 * (s - d)                     # diagonal with c_y = -1
         return g                                             # post-boundary state
     return bc                                                # closure capturing the prescribed density
-
-
-def _outflow_edge(f, mask):
-    """Validate an outflow mask and locate the columns: same strip convention as the
-    Zou-He BCs (one-node-thick solid strip, constant along y, flush with exactly one
-    x-edge). Returns (left, bc_col, interior_col): left is True for a strip in column
-    0 (BC on column 1, interior column 2), False for a strip in column nx-1 (BC on
-    column nx-2, interior column nx-3)."""
-    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
-    if not np.all(mask == mask[:1, :]):                     # mask must be constant along y (x-normal boundary)
-        raise ValueError("outflow mask must be constant along y (x-normal boundary only)")  # reject y-varying masks
-    left = bool(mask[:, 0].all())                           # True if the whole left edge column is solid
-    right = bool(mask[:, -1].all())                         # True if the whole right edge column is solid
-    if left == right:                                       # both or neither edge solid
-        raise ValueError("outflow mask must touch exactly one x-edge (column 0 or column nx-1)")  # reject ambiguous masks
-    if left and mask[:, 1:].any():                         # left strip must be one node thick
-        raise ValueError("outflow mask must be one node thick (only column 0 solid)")  # reject thick left strips
-    if right and mask[:, :-1].any():                        # right strip must be one node thick
-        raise ValueError("outflow mask must be one node thick (only column nx-1 solid)")  # reject thick right strips
-    nx = mask.shape[1]                                      # number of columns
-    if left:                                                # solid strip on the left edge
-        return True, 1, 2                                   # BC column 1, interior column 2
-    return False, nx - 2, nx - 3                             # BC column nx-2, interior column nx-3
 
 
 def _outflow_unknowns(left):
@@ -174,7 +178,8 @@ def BCs_outflow_zero_gradient(f, f_post, mask):
     column, so whatever leaves the interior passes through unchanged. The simplest
     open boundary, adequate when the outflow is roughly aligned with the boundary
     normal. x-normal boundaries only (same strip mask convention as the Zou-He BCs)."""
-    left, bc_col, interior_col = _outflow_edge(f, mask)    # validate mask, locate BC and interior columns
+    left, bc_col = _edge_strip(f, mask, "Outflow")          # validate mask, locate the BC column
+    interior_col = 2 if left else f.shape[2] - 3            # interior column the outflow reads (2 or nx-3)
     g = f.copy()                                            # start from the streamed state, overwrite in place
     for i in _outflow_unknowns(left):                      # only the populations streamed in from the strip
         g[i, :, bc_col] = f[i, :, interior_col]            # zero normal gradient: copy from the interior column
@@ -200,7 +205,8 @@ def BCs_outflow_convective(U_c=None):
     boundaries only."""
     state = []                                              # one-element mutable container for the previous-step slices
     def bc(f, f_post, mask):
-        left, bc_col, interior_col = _outflow_edge(f, mask)  # validate mask, locate BC and interior columns
+        left, bc_col = _edge_strip(f, mask, "Outflow")      # validate mask, locate the BC column
+        interior_col = 2 if left else f.shape[2] - 3        # interior column the outflow reads (2 or nx-3)
         unknowns = _outflow_unknowns(left)                # populations streamed in from the strip
         g = f.copy()                                        # start from the streamed state, overwrite in place
         uc = U_c                                            # prescribed convection velocity, if given

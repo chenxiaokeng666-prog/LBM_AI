@@ -13,12 +13,12 @@ from ..boundaries import (BCs_free_slip, BCs_no_slip, BCs_outflow_convective,
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
-from .fields import vorticity  # used by snapshot
+from .fields import save_flow_snapshots, shedding_estimates, vorticity  # shared helpers, vorticity used by snapshot
 
 OPEN_BOUNDARY = True  # Zou-He inlet and open outlet exchange mass with the reservoir: mass is not conserved
 
-OUTFLOWS = {"convective": BCs_outflow_convective,  # scheme name -> zero-arg factory returning the bc
-            "zero_gradient": lambda: BCs_outflow_zero_gradient}  # plain function wrapped as a factory
+OUTFLOWS = {"convective": lambda cfg: BCs_outflow_convective(),  # scheme name -> cfg-taking factory returning the bc
+            "zero_gradient": lambda cfg: BCs_outflow_zero_gradient}  # plain function wrapped as a factory
 
 
 @dataclass
@@ -56,7 +56,7 @@ def build(cfg):
     sim.boundaries = [(sim.wall, BCs_free_slip),
                       (cylinder, BCs_no_slip),
                       (mask_in, BCs_velocity_zou_he((cfg.u_in, np.zeros(cfg.ny)))),
-                      (mask_out, OUTFLOWS[cfg.outflow]())]
+                      (mask_out, OUTFLOWS[cfg.outflow](cfg))]
     u0 = np.zeros((2, cfg.ny, cfg.nx))             # initial velocity field, shape (2, ny, nx)
     u0[0] = cfg.u_in                                 # uniform inlet velocity everywhere
     u0[1] = cfg.seed * cfg.u_in * np.sin(2.0 * np.pi * x / cfg.nx)  # deterministic seed: a mirror-symmetric grid would never shed
@@ -91,32 +91,14 @@ def finalize(sim, history, snapshots, cfg, outdir):
     from .. import plotting
 
     D = 2.0 * cfg.radius                                   # cylinder diameter in lattice units
-    developed = history[len(history) // 2:]                 # developed window: the wake needs time to reach the street
-    U = float(np.mean([row["mean_ux"] for row in developed]))  # developed mean through-flow velocity
-    Re = U * D / sim.nu                                     # cylinder Reynolds number
-    py, px = probe(cfg)                                    # probe row/column
-    even = [(row["step"], row["probe_uy"]) for row in developed
-            if row["step"] % cfg.log_every == 0 and row["step"] > 0]  # evenly spaced probe samples
-    crossings = sum(1 for (_, a), (_, b) in zip(even, even[1:]) if a * b < 0.0)  # zero crossings of the probe trace
-    span = even[-1][0] - even[0][0] if len(even) > 1 else 0  # sampled time span in steps
-    f = crossings / 2.0 / span if span > 0 else 0.0         # shedding frequency, cycles per step
-    St = f * D / U if U > 0.0 else 0.0                      # Strouhal number
+    U, Re, f, St = shedding_estimates(history, cfg.log_every, D, sim.nu)  # shared wake estimates
     St_corr = 0.212 * (1.0 - 21.2 / Re) if Re > 21.2 else 0.0  # empirical correlation for a circular cylinder
     print(f"outflow = {cfg.outflow}: Re = U*D/nu = {Re:.1f} (U = {U:.6f}, D = {D:.0f}, nu = {sim.nu:.4f}); "
           f"shedding f = {f:.3e} per step, St = f*D/U = {St:.3f} "
           f"(empirical 0.212*(1-21.2/Re) = {St_corr:.3f}; St = 0 means sub-critical)")  # the measurement of this case
-    omega_lim = max(float(np.max(np.abs(snapshots["vorticity"][i])))
-                    for i in range(len(snapshots["step"])))  # shared +/- limit for frame comparability
-    for idx, step in enumerate(snapshots["step"]):           # cell-colored fields per snapshot
-        for name, field, label, cmap, vlim in (
-            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", omega_lim),
-            ("velocity_x", snapshots["velocity"][idx][0], "u_x", "coolwarm", None),
-            ("velocity_y", snapshots["velocity"][idx][1], "u_y", "coolwarm", None),
-        ):
-            plotting.save_heatmap(field, os.path.join(outdir, f"wake_{name}_{step}.png"),
-                                  f"{label} at step {step}", label, cmap=cmap, vlim=vlim)
+    n = save_flow_snapshots(snapshots, outdir, "wake")      # shared vorticity/u_x/u_y PNGs per snapshot
     plotting.save_history(history, ["probe_uy", "mean_ux"],
                           os.path.join(outdir, "wake_probe.png"),
                           "Cylinder wake: probe u_y and mean u_x")  # the oscillation trace is the shedding evidence
-    print(f"saved 3 cell-colored field PNGs for each of {len(snapshots['step'])} snapshots "
+    print(f"saved 3 cell-colored field PNGs for each of {n} snapshots "
           f"and wake_probe.png in {outdir}")

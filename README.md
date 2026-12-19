@@ -22,17 +22,29 @@ module driven by a single CLI.
 
 A constant body force `F` is applied through the shifted equilibrium velocity
 `u_eq = u + tau*F/rho` inside `collision_operator_BGK(f, tau, force=F)`. This
-scheme is **first-order accurate in F**; it is applied at the fluid nodes
-(solid nodes are not collided, see below). Each step adds momentum `F` per
-fluid node, giving the expected parabolic Poiseuille profile in a steady
-channel.
+scheme is **first-order accurate in F**. It is *effectively* applied at the
+fluid nodes only: `Simulation.step()` collides (and forces) the full array
+first and then restores the pre-collision values at the solid nodes
+(collide-then-restore, see the Wall-location convention below). Each step
+adds momentum `F` per fluid node, giving the expected parabolic Poiseuille
+profile in a steady channel.
 
 ### Wall-location convention
 
 Boundary conditions act **after streaming, on the fluid nodes adjacent to the
 solid masks**: each scheme reconstructs the populations that streamed in from
 inside the solid (which are garbage under the periodic `np.roll` streaming).
-Solid nodes are not collided, so their populations never contaminate the fluid.
+Solid nodes are not collided — implemented as **collide-then-restore**:
+`Simulation.step()` collides the full array and then assigns
+`f_post[:, solid] = self.f[:, solid]`, with `solid` the union of all boundary
+masks, so the solid nodes end the collision phase with their pre-collision
+populations. Each hook then overwrites the populations that streamed in from
+its own mask, so within a single mask the solid values do not reach the fluid.
+This isolation is **per mask only and not guarded**: the framework does not
+validate interactions between masks (a hook may write to or read from nodes
+that are solid in another mask; shared corner nodes rely entirely on the
+ordering rule below), so "solid populations never contaminate the fluid" is
+not guaranteed for arbitrary mask combinations.
 
 No-slip is genuine link-wise **half-way bounce-back**: a population leaving a
 fluid node toward the wall returns to the same node with the opposite direction
@@ -60,14 +72,23 @@ Every hook in `Simulation.boundaries` shares one contract: the signature is
 adjacent to a boolean solid mask**, reconstructing the populations that
 streamed in from inside the solid — `f` is the post-streaming state, `f_post`
 the post-collision, pre-streaming state. Solid nodes (the union of all
-boundary masks) are never collided. The schemes, all in
+boundary masks) keep their pre-collision populations via the
+collide-then-restore in `Simulation.step()` (see the Wall-location
+convention above). The schemes, all in
 `lbm_ai/boundaries.py`:
 
 - **No-slip** — `BCs_no_slip(f, f_post, mask)`: half-way bounce-back,
   `g[opp(i)] = f_post[i]` on the fluid nodes facing a solid in direction
   `i`; the effective wall planes sit half a lattice spacing outside the
   solid rows (`H_eff = ny - 2` for full rows, see the Wall-location
-  convention above). Accepts arbitrary boolean solids (rows, disks).
+  convention above). Accepts arbitrary boolean solids (rows, disks). A
+  variant, `BCs_no_slip_exact_mass(f, f_post, mask)`, keeps the **global**
+  mass sum exact by bookkeeping: the fluid update is identical, and the
+  hook's net mass change is parked in the solid nodes' rest populations
+  (which the fluid never reads). This is bookkeeping through the solid
+  rest populations, **not** a direct conservation of the fluid mass
+  itself; the `cylinder` case uses it so total mass stays exact despite
+  the obstacle.
 - **Free-slip** — `BCs_free_slip(f, f_post, mask)`: half-way specular
   reflection as above; diagonal populations arrive from the neighbour
   shifted along the wall. The mask must be axis-aligned (constant along x
@@ -81,9 +102,18 @@ boundary masks) are never collided. The schemes, all in
   opposite (`g_1 = f_3 + (2/3) rho u_x` at a left strip), and the two
   diagonal unknowns from the mass and y-momentum identities.
 - **Zou-He pressure** — `BCs_pressure_zou_he(rho)`, a **factory**: prescribes
-  `rho` per row; `u_x` follows from the mass identity, the diagonals close
-  with `g_5 = f_6 + rho*u_x/6`, `g_8 = f_7 + rho*u_x/6` (left; mirrored on
-  the right).
+  `rho` per row; `u_x` follows from the mass identity, the streamwise
+  unknown by non-equilibrium bounce-back (`g_1 = f_3 + (2/3) rho u_x` at a
+  left strip), and the two diagonal unknowns from the mass and
+  y-momentum identities with the standard zero-tangential-velocity
+  contract `u_y = 0`: `f_5 + f_8` from the mass identity and
+  `f_5 - f_8 = (f_4 - f_2) + (f_7 - f_6)` at a left strip (mirrored on the
+  right). An earlier opposite-pair closure (`f_5 = f_6 + rho*u_x/6`,
+  `f_8 = f_7 + rho*u_x/6`) conserved density to machine precision but
+  silently injected tangential momentum (up to `|u_y| ~ 0.06` on
+  non-equilibrium fields), biasing the pressure-driven Poiseuille
+  centerline by ~7%; `tests/test_boundaries.py` now asserts both
+  identities exactly.
 - **Zero-gradient outflow** — `BCs_outflow_zero_gradient(f, f_post, mask)`:
   each unknown population at the boundary column is copied from the same
   population at the interior column, so whatever leaves the interior passes
@@ -136,9 +166,9 @@ LBM_AI/
 │   └── scan_tg_tau.py         # Taylor-Green tau scan: measured vs analytic KE decay rate, saves outputs/scan_tg/tau_scan.png
 ├── lbm_ai/
 │   ├── __init__.py            # re-exports Simulation, core helpers, wall BCs, __version__
-│   ├── core.py                # D2Q9 constants (c, w, opp) + equilibrium, collision, streaming, observables
+│   ├── core.py                # equilibrium, collision, streaming, observables; re-exports c, w, opp from lattices.py
 │   ├── lattices.py            # Lattice bundle + D2Q9 instance; D3Q19 goes here later
-│   ├── boundaries.py          # post-streaming BCs on boolean masks: no-slip, free-slip, Zou-He velocity/pressure, zero-gradient/convective outflow, BCs_check_mask
+│   ├── boundaries.py          # post-streaming BCs on boolean masks: no-slip (+ exact-mass variant), free-slip, Zou-He velocity/pressure, zero-gradient/convective outflow, BCs_check_mask
 │   ├── simulation.py          # Simulation: step() = collide -> stream -> boundaries
 │   ├── runner.py              # THE one main loop: run_case() + history + snapshots + output writing
 │   ├── plotting.py            # generic plot helpers, lazy matplotlib (Agg)
@@ -146,7 +176,7 @@ LBM_AI/
 │   └── cases/
 │       ├── __init__.py        # CASES registry dict (all seven registered cases)
 │       ├── base.py            # CaseConfig base dataclass (steps, log_every, outdir, plot)
-│       ├── fields.py          # shared periodic-field physics: vorticity, Okubo-Weiss, periodic diagnostics
+│       ├── fields.py          # shared physics/helpers: vorticity, Okubo-Weiss, periodic diagnostics, wake Re/St estimates, flow-snapshot PNGs
 │       ├── poiseuille.py      # channel Poiseuille case: driver = force / pressure / velocity, selectable outlet
 │       ├── cylinder.py        # periodic forced channel with a circular obstacle: Kármán vortex street
 │       ├── cylinder_wake.py   # Kármán street in an open channel (Zou-He inlet, open outflow)
@@ -166,28 +196,36 @@ LBM_AI/
 
 - `lbm_ai/lattices.py` — defines the `Lattice` bundle and `D2Q9`; every core
   operator accepts `lattice=` with D2Q9 as the default.
-- `lbm_ai/core.py` — D2Q9 constants (`c`, `w`, `opp`), `equilibrium()`,
+- `lbm_ai/core.py` — `equilibrium()`,
   `collision_operator_BGK()` (the single collision path, with optional
   forcing), `streaming_operator()` (via `np.roll`),
-  `macroscopic_observables()` -> `rho, u`.
+  `macroscopic_observables()` -> `rho, u`; the D2Q9 constants (`c`, `w`,
+  `opp`) are defined in `lattices.py` and only re-bound here as module
+  aliases (`c, w, opp = D2Q9.c, D2Q9.w, D2Q9.opp`).
 - `lbm_ai/boundaries.py` — the boundary-condition toolbox acting **after
   streaming, on the fluid nodes adjacent to the boolean solid masks**; the
   schemes, their closures, the per-family mask contracts, the ordering rule
   and the stability caveat are documented once in the **Boundary schemes**
   subsection above. Public functions: `BCs_check_mask(f, mask)` (validates
   the mask shape against `f`), `BCs_no_slip(f, f_post, mask)`,
-  `BCs_free_slip(f, f_post, mask)`, and the factories
-  `BCs_velocity_zou_he(u)`, `BCs_pressure_zou_he(rho)`,
+  `BCs_no_slip_exact_mass(f, f_post, mask)` (the bookkeeping variant
+  described under No-slip), `BCs_free_slip(f, f_post, mask)`, and the
+  factories `BCs_velocity_zou_he(u)`, `BCs_pressure_zou_he(rho)`,
   `BCs_outflow_convective(U_c=None)` plus the plain
-  `BCs_outflow_zero_gradient(f, f_post, mask)`.
+  `BCs_outflow_zero_gradient(f, f_post, mask)`; the Zou-He and outflow
+  schemes share one `_edge_strip` mask validator (one-node-thick solid
+  strip, constant along y, flush with exactly one x-edge).
 
 - `lbm_ai/simulation.py` —
   `Simulation(nx, ny, tau, rho=1.0, force=None, lattice=D2Q9, collide=collision_operator_BGK)`
   holding `f`; `boundaries` is a list of `(mask, bc)` pairs applied in order
   after streaming (default `[(sim.wall, BCs_no_slip)]`);
   `initialize(rho, u)` sets `f = equilibrium(rho, u)`;
-  `step()` = collide -> stream -> boundaries, with collision and forcing
-  skipped at the solid nodes (the union of all boundary masks); `run(n_steps)`;
+  `step()` = collide -> stream -> boundaries, where the collision (and
+  forcing) is evaluated on the **full array** and then reverted at the solid
+  nodes — `f_post[:, solid] = self.f[:, solid]` with `solid` the union of all
+  boundary masks (collide-then-restore, so the solid nodes end the collision
+  phase unchanged rather than being skipped); `run(n_steps)`;
   `flow_observables()` -> `(rho, u, u_max, mean_ux)`, where `rho` and `u` are
   the full fields but the scalar diagnostics `u_max` and `mean_ux` are computed
   over the fluid nodes only, excluding the solid nodes of all boundary masks
@@ -212,8 +250,19 @@ LBM_AI/
   every `cfg.log_every` steps, captures `case.snapshot(sim)` at step 0, every
   `cfg.snapshot_every` steps and the final step, and writes
   `<outdir>/<YYYYmmdd-HHMMSS>/{history.csv, config.json, final.npz}`
-  (plus PNGs via `case.finalize` when `--plot` is given). `snapshots.npz`
-  is written only when the case actually produced snapshots:
+  (plus PNGs via `case.finalize` when `--plot` is given). Before anything
+  else, `run_case` validates the case contract up front
+  (`validate_case` from `lbm_ai/cases/base.py`): a module missing
+  `Config`, `build` or `diagnostics` raises a `TypeError` naming them,
+  instead of failing later with an opaque `AttributeError`. The output
+  directory comes from `_unique_outdir(cfg.outdir)`: the plain
+  `<YYYYmmdd-HHMMSS>` name, and if that path already exists a `-1`, `-2`,
+  ... suffix is appended (re-checked each time), so two runs started in the
+  same second never overwrite each other. `history.csv` is written by
+  `csv.DictWriter` with the first logged row's keys as the header — `step`
+  first, then the names returned by `case.diagnostics(sim)` — one row per
+  logged step (step 0, every `log_every` steps, and the final step).
+  `snapshots.npz` is written only when the case actually produced snapshots:
   `snapshot_every` is an optional `CaseConfig` field read via `getattr`, so
   a case without it (or without a `snapshot` function) captures only step 0
   and the final step (or none at all).
@@ -224,6 +273,15 @@ LBM_AI/
   loop, no argparse and no matplotlib boilerplate.
 - `lbm_ai/cli.py` — `python run.py <case> [--set KEY=VALUE ...] [--plot]`;
   also `python -m lbm_ai.cli ...` and the installed `lbm-run ...` script.
+  Each `--set KEY=VALUE` is validated against the case's `Config` fields:
+  unknown keys exit with an error listing the valid ones, and the value is
+  coerced to the field's type annotation — `bool` accepts `1/true/yes/on`
+  (case-insensitive) as true and anything else as false, `int`/`float` are
+  parsed, `Optional[X]` additionally accepts `none`/`null` as `None` (then
+  coerces to `X`), and anything else is kept as the raw string; an
+  unparseable value exits with an error. `--set plot=...` is rejected with
+  "use the --plot flag instead of --set plot=..." — the flag is the only
+  way to set `plot`.
 - `tests/` — pytest suite run in CI by `.github/workflows/tests.yml`.
 
 ## Cases
@@ -285,16 +343,38 @@ the `lbm-run` console script (equivalent to `python run.py`).
    step 0, every `snapshot_every`, and the final step) and
    `finalize(sim, history, snapshots, cfg, outdir)` (plots/summary, only run
    with `--plot`, using the helpers in `lbm_ai/plotting.py`).
-2. Register the module in `lbm_ai/cases/__init__.py`:
-   `CASES = {"poiseuille": poiseuille, "kelvin_helmholtz": kelvin_helmholtz, "my_case": my_case}`.
+2. Register the module in `lbm_ai/cases/__init__.py`: import it alongside
+   the existing case modules and add it to the `CASES` dict (all entries,
+   not a subset):
+
+   ```python
+   from . import (cylinder, cylinder_wake, poiseuille, kelvin_helmholtz,
+                  taylor_green, turbulence, experiment, my_case)
+
+   CASES = {"cylinder": cylinder, "cylinder_wake": cylinder_wake,
+            "poiseuille": poiseuille, "kelvin_helmholtz": kelvin_helmholtz,
+            "taylor_green": taylor_green, "turbulence": turbulence,
+            "experiment": experiment, "my_case": my_case}
+   ```
 3. It is immediately runnable and configurable —
    `python run.py my_case --set steps=100 --plot` — and automatically
    smoke-tested by `tests/test_cases.py`, which runs every registered case.
+   The contract is checked early: `run_case` calls `validate_case` before
+   building, so a module missing `Config`, `build` or `diagnostics` fails
+   with a `TypeError` naming what is missing, and `base.py`'s `Case`
+   Protocol documents the same structure for type checkers.
 4. Two conventions a new case author must know:
    - If the case has open inlets/outlets, set `OPEN_BOUNDARY = True` in the
      module: this exempts it from the mass-conservation assertion in
      `tests/test_cases.py` (open boundaries exchange mass with the
-     reservoir by design).
+     reservoir by design). The flag is module-level, so it can only
+     express "this case is always open" — it **cannot** represent
+     `poiseuille`, whose openness depends on `Config.driver` (`force` is
+     closed, `pressure` and `velocity` are open). That case therefore sets
+     no flag and is instead covered by `test_poiseuille_modes` in
+     `tests/test_cases.py`, which asserts mass conservation only for
+     `driver="force"`. If your new case's openness depends on its Config
+     the same way, follow that pattern rather than the flag.
    - When a case combines walls with Zou-He/outflow boundaries, list the
      wall entries **before** the open-boundary entries in
      `Simulation.boundaries`, so shared corner nodes inherit the
@@ -314,14 +394,29 @@ The suite covers:
   `macroscopic_observables` round trip on random fields.
 - `tests/test_boundaries.py` — the mask-shape `ValueError`, half-way
   bounce-back reconstruction at the boundary fluid nodes, half-way specular
-  reflection on axis-aligned walls (both y-normal and x-normal), and the
-  non-axis-aligned-mask `ValueError`.
+  reflection on axis-aligned walls (both y-normal and x-normal), the
+  non-axis-aligned-mask `ValueError`, and the Zou-He moment identities on
+  synthetic non-equilibrium fields (both sides): the velocity BC
+  reproduces the prescribed `(u_x, u_y)` exactly, the pressure BC the
+  prescribed `rho` and the zero-tangential-velocity contract `u_y = 0`
+  exactly — the regression test for the faulty opposite-pair diagonal
+  closure, which conserved `rho` but left `|u_y| ~ 0.06`.
 - `tests/test_cases.py` — a parametrized smoke run of **every registered
   case** through `run_case` (tiny grid, few steps): history recorded, final
   state finite, mass conserved to 1e-9. The mass assertion is skipped for
   cases whose module sets `OPEN_BOUNDARY = True`, because open
   inlets/outlets exchange mass with the reservoir by design, so global mass
-  is not conserved for exactly those cases.
+  is not conserved for exactly those cases. The module-level flag cannot
+  express `poiseuille` (openness depends on `Config.driver`, not the
+  module), so two dedicated tests cover it: `test_poiseuille_modes`
+  (parametrized over every driver/outlet combination; history and finiteness
+  always, mass conservation asserted only for `driver="force"`) and
+  `test_poiseuille_mode_validation` (unknown `driver` or `outflow` names
+  raise `ValueError` at `Config` construction, i.e. in `__post_init__`), and
+  `test_poiseuille_pressure_analytic` (the pressure-driven channel reaches
+  the analytic steady parabola
+  `u_max = delta_rho*H_eff^2/(24*rho*nu*L)` within 2%, with negligible
+  fluid `|u_y|` — the faulty diagonal closure missed by ~7%).
 - `tests/test_plotting.py` — a `save_heatmap` PNG smoke test, skipped when
   matplotlib is not installed.
 
@@ -355,6 +450,8 @@ Per-case `--plot` outputs:
 - `turbulence`: seven field PNGs per snapshot
   (`turb_{vorticity,okubo_weiss,speed,enstrophy_density,non_equilibrium,velocity_x,velocity_y}_<step>.png`)
   plus `turb_energy.png`.
+- `experiment`: the same seven-field snapshots and history plot as the
+  turbulence case (`turb_*` PNGs plus `turb_energy.png`).
 
 The Poiseuille `velocity_profile.png` shows the fluid rows only (the solid
 wall rows carry non-physical populations, not fluid state); the flow/density
@@ -387,9 +484,9 @@ python run.py poiseuille --plot   # prints the analytic comparison, saves flow_c
 Real output of the default run (head/tail):
 
 ```
-step=0.000000e+00  mass=2.048000e+03  u_max=8.428125e-03  mean_ux=5.628125e-03
+step=0  mass=2.048000e+03  u_max=8.428125e-03  mean_ux=5.628125e-03
 ...
-step=2.000000e+04  mass=2.048000e+03  u_max=8.421750e-03  mean_ux=5.621750e-03
+step=20000  mass=2.048000e+03  u_max=8.421750e-03  mean_ux=5.621750e-03
 ```
 
 Total mass is conserved exactly, and the steady profile is parabolic with the
@@ -413,11 +510,15 @@ sim.boundaries = [(sim.wall, BCs_free_slip)]
 
 Driven purely by Zou-He pressure boundaries — no body force: a pressure
 inlet `rho_in = 1.005` on the left, a pressure outlet `rho_out = 0.995` on
-the right. The steady centerline matches the analytic
-`u_max = delta_rho * H_eff^2 / (24*rho*nu*L)` with `H_eff = ny - 2`
-and `L = nx - 3` (the spacing between the two boundary columns); `--plot`
-prints this comparison and saves `flow_contour.png`, `density_contour.png`,
-`velocity_profile.png` (analytic parabola overlaid).
+the right. The pressure boundaries enforce the zero-tangential-velocity
+contract `u_y = 0` at the boundary columns. The steady centerline matches
+the analytic `u_max = delta_rho * H_eff^2 / (24*rho*nu*L)` with
+`H_eff = ny - 2` and `L = nx - 3` (the spacing between the two boundary
+columns): on the defaults the measured `0.046065` sits ~0.1% below the
+analytic `0.046107` (finite-Mach/finite-tau residual), with fluid
+`|u_y| < 3e-6`; `--plot` prints this comparison and saves
+`flow_contour.png`, `density_contour.png`, `velocity_profile.png`
+(analytic parabola overlaid).
 
 ```
 python run.py poiseuille --set driver=pressure
@@ -464,10 +565,12 @@ Kármán vortex street of alternating vortices. The run logs
 velocity/vorticity snapshots every 1000 steps, where `probe_uy` is the
 transverse velocity at the wake centerline probe `(x, y) = (3/4 nx, ny/2)`:
 its oscillation is the shedding evidence. The case uses
-`BCs_no_slip_exact_mass` (defined in `lbm_ai/cases/cylinder.py`), a variant
+`BCs_no_slip_exact_mass` (defined in `lbm_ai/boundaries.py`), a variant
 whose fluid update is identical to `BCs_no_slip` but which subtracts the
 hook's net mass change from the solid nodes' rest populations (which the
-fluid never reads), keeping global mass exact despite the obstacle.
+fluid never reads), keeping the global mass sum exact despite the
+obstacle — note this is bookkeeping through the solid rest populations,
+not a direct conservation of the fluid mass itself.
 
 ```
 python run.py cylinder

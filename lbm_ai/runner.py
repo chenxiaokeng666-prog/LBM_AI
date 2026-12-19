@@ -7,11 +7,16 @@ import time
 
 import numpy as np
 
+from .cases.base import validate_case  # early case-contract check
+
 
 def _format_log_value(value):
-    """Format a logged history value: scientific notation for numbers, str() otherwise."""
-    if isinstance(value, (int, float, np.integer, np.floating)):
+    """Format a logged history value: integers as plain integers, floats in
+    scientific notation, anything else via str()."""
+    if isinstance(value, (float, np.floating)):
         return f"{value:.6e}"
+    if isinstance(value, (int, np.integer)):  # bool is an int subclass, falls through to str()
+        return str(value)
     return str(value)
 
 
@@ -28,6 +33,7 @@ def _unique_outdir(base):
 def run_case(case, cfg):
     """Build the simulation from a case module, run cfg.steps, record diagnostics
     and snapshots, write outputs. Returns (sim, history, snapshots)."""
+    validate_case(case)                                  # fail fast on a module that is not a case
     sim = case.build(cfg)
     outdir = _unique_outdir(cfg.outdir)
     snapshot_every = getattr(cfg, "snapshot_every", None)

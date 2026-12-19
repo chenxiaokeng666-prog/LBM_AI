@@ -73,7 +73,7 @@ def finalize(sim, history, snapshots, cfg, outdir):
     steps = [row["step"] for row in history]                # logged steps
     ke = [row["ke"] for row in history]                     # measured KE at those steps
     ke_analytic = [ke[0] * np.exp(-rate * s) for s in steps]  # exact NS prediction, anchored on the step-0 KE
-    fitted = np.polyfit(steps, np.log(ke), 1)[0]            # measured decay rate: slope of log(KE) vs step
+    fitted = -np.polyfit(steps, np.log(ke), 1)[0]            # measured decay rate: negated slope of log(KE) vs step (positive, comparable to `rate`)
     print(f"analytic KE decay rate = 2*nu*(kx^2+ky^2) = {rate:.6e} per step "
           f"(fitted {fitted:.6e}, nu = {sim.nu:.6f})")      # the validation number of this case
     _, u = macroscopic_observables(sim.f)                   # final simulated velocity field
@@ -88,8 +88,8 @@ def finalize(sim, history, snapshots, cfg, outdir):
             plotting.save_heatmap(field, os.path.join(outdir, f"tg_{name}_{step}.png"),
                                   f"{label} at step {step}", label, cmap=cmap)
     plotting.save_profile(steps, ke, os.path.join(outdir, "tg_energy.png"),
-                          "Taylor-Green KE decay", "ke", "step",
-                          ref_x=ke_analytic,
-                          ref_label=f"analytic ke0*exp(-2*nu*(kx^2+ky^2)*t), nu = {sim.nu:.6f}")  # analytic overlay, same convention as the Poiseuille profile
+                          "Taylor-Green KE decay", "step", "ke",
+                          ref_y=ke_analytic,
+                          ref_label=f"analytic ke0*exp(-2*nu*(kx^2+ky^2)*t), nu = {sim.nu:.6f}")  # step on the x-axis, analytic overlay on the same step grid
     print(f"saved 3 cell-colored field PNGs for each of {len(snapshots['step'])} snapshots "
           f"and tg_energy.png in {outdir}")

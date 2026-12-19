@@ -1,10 +1,22 @@
 import argparse
 import dataclasses
+import os
+import sys
 import types
 import typing
 
 from .cases import CASES
 from .runner import run_case
+
+
+def _prog_name():
+    """Program name for argparse, derived from how the CLI was invoked:
+    the argv[0] basename (run.py via the wrapper, lbm-run via the console
+    script), or "python -m lbm_ai.cli" for a module-style invocation."""
+    base = os.path.basename(sys.argv[0])
+    if base in ("cli.py", "__main__.py"):  # python -m lbm_ai.cli runs cli.py as argv[0]
+        return "python -m lbm_ai.cli"
+    return base
 
 
 def _coerce(hint, raw):
@@ -25,7 +37,7 @@ def _coerce(hint, raw):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="run.py")
+    p = argparse.ArgumentParser(prog=_prog_name())
     p.add_argument("case", choices=sorted(CASES))
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("--plot", action="store_true")

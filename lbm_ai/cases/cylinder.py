@@ -9,25 +9,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import BCs_check_mask, BCs_no_slip
+from ..boundaries import BCs_no_slip_exact_mass
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
-from .fields import vorticity  # shared periodic vorticity, used by snapshot
-
-
-def BCs_no_slip_exact_mass(f, f_post, mask):
-    """Half-way bounce-back with exact global-mass bookkeeping: the fluid update is
-    identical to BCs_no_slip, and the hook's net mass change is subtracted from the
-    solid nodes' rest populations, which the fluid never reads (rest populations do
-    not stream, solid nodes are not collided, and hooks only write fluid nodes)."""
-    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
-    g = BCs_no_slip(f, f_post, mask)                         # the usual half-way bounce-back on the fluid nodes
-    delta = float(g.sum() - f.sum())                        # net mass the hook injected into the fluid
-    n = int(mask.sum())                                     # number of solid nodes in the mask
-    if n:                                                   # guard: an empty mask injects nothing
-        g[0, mask] -= delta / n                            # park the opposite amount in the solid rest populations
-    return g                                                # post-boundary state, global mass unchanged
+from .fields import save_flow_snapshots, shedding_estimates, vorticity  # shared helpers, vorticity used by snapshot
 
 
 @dataclass
@@ -65,13 +51,20 @@ def build(cfg):
     u0[0] = u_max * (1.0 - ((y - y_c) / (H_eff / 2.0)) ** 2)  # parabolic profile: start near the channel steady state
     u0[1] = cfg.seed * u_max * np.sin(2.0 * np.pi * x / cfg.nx)  # deterministic seed: a mirror-symmetric grid (odd ny) would never shed
     sim.initialize(cfg.rho, u0)                    # f = equilibrium(rho, u0)
+    sim.probe = probe(cfg)                         # wake-centerline probe node (row, column), read by diagnostics
     return sim
+
+
+def probe(cfg):
+    """Probe node on the wake centerline: (row, column) = (ny/2, 3/4 nx)."""
+    return cfg.ny // 2, int(0.75 * cfg.nx)        # (row, column) of the probe, mid-height, three quarters downstream
 
 
 def diagnostics(sim):
     """Mass, max |u|, mean u_x (fluid nodes only) and the wake-centerline probe u_y."""
     rho, u, u_max, mean_ux = sim.flow_observables()  # scalars exclude the solid mask (walls + cylinder)
-    probe_uy = float(u[1, int(0.5 * sim.ny), int(0.75 * sim.nx)])  # u_y at the wake centerline probe (x = 3/4 nx, mid-height)
+    py, px = sim.probe                              # probe row/column stored by build
+    probe_uy = float(u[1, py, px])                  # u_y at the wake-centerline probe
     return {"mass": float(rho.sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}
 
 
@@ -87,30 +80,13 @@ def finalize(sim, history, snapshots, cfg, outdir):
     from .. import plotting
 
     D = 2.0 * cfg.radius                                   # cylinder diameter in lattice units
-    developed = history[len(history) // 2:]                 # developed window: the wake needs time to reach the street
-    U = float(np.mean([row["mean_ux"] for row in developed]))  # developed mean through-flow velocity
-    Re = U * D / sim.nu                                     # cylinder Reynolds number
-    even = [(row["step"], row["probe_uy"]) for row in developed
-            if row["step"] % cfg.log_every == 0 and row["step"] > 0]  # evenly spaced probe samples
-    crossings = sum(1 for (_, a), (_, b) in zip(even, even[1:]) if a * b < 0.0)  # zero crossings of the probe trace
-    span = even[-1][0] - even[0][0] if len(even) > 1 else 0  # sampled time span in steps
-    f = crossings / 2.0 / span if span > 0 else 0.0         # shedding frequency, cycles per step
-    St = f * D / U if U > 0.0 else 0.0                      # Strouhal number
+    U, Re, f, St = shedding_estimates(history, cfg.log_every, D, sim.nu)  # shared wake estimates
     print(f"Re = U*D/nu = {Re:.1f} (U = {U:.6f}, D = {D:.0f}, nu = {sim.nu:.4f}); "
           f"shedding f = {f:.3e} per step, St = f*D/U = {St:.3f} "
           f"(St = 0 means sub-critical: raise force_x or lower tau)")  # the measurement of this case
-    omega_lim = max(float(np.max(np.abs(snapshots["vorticity"][i])))
-                    for i in range(len(snapshots["step"])))  # shared +/- limit for frame comparability
-    for idx, step in enumerate(snapshots["step"]):           # cell-colored fields per snapshot
-        for name, field, label, cmap, vlim in (
-            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", omega_lim),
-            ("velocity_x", snapshots["velocity"][idx][0], "u_x", "coolwarm", None),
-            ("velocity_y", snapshots["velocity"][idx][1], "u_y", "coolwarm", None),
-        ):
-            plotting.save_heatmap(field, os.path.join(outdir, f"cyl_{name}_{step}.png"),
-                                  f"{label} at step {step}", label, cmap=cmap, vlim=vlim)
+    n = save_flow_snapshots(snapshots, outdir, "cyl")       # shared vorticity/u_x/u_y PNGs per snapshot
     plotting.save_history(history, ["probe_uy", "mean_ux"],
                           os.path.join(outdir, "cylinder_probe.png"),
                           "Cylinder wake: probe u_y and mean u_x")  # the oscillation trace is the shedding evidence
-    print(f"saved 3 cell-colored field PNGs for each of {len(snapshots['step'])} snapshots "
+    print(f"saved 3 cell-colored field PNGs for each of {n} snapshots "
           f"and cylinder_probe.png in {outdir}")
