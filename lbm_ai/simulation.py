@@ -83,6 +83,8 @@ class Simulation:
         if self._coverage_checked:                              # cache: validation runs once per simulation
             return
         solid = self._solid()                                   # union of all boundary masks
+        if not (~solid).any():
+            raise ValueError("all nodes are solid; no fluid domain")
         periodic = any(bc is BCs_periodic for _, bc in self.boundaries)  # identity check for the periodic hook
         edges = {                                               # name -> fully-solid check for each domain edge
             "bottom row": bool(solid[0, :].all()),              # bottom edge fully solid?
@@ -122,5 +124,7 @@ class Simulation:
         rho, u = macroscopic_observables(self.f, lattice=self.lattice)  # full fields, as before
         solid = self._solid()                                 # union of all boundary masks
         fluid = ~solid                                        # fluid nodes = everything else
+        if not fluid.any():
+            raise ValueError("all nodes are solid; no fluid domain")
         speed = np.sqrt(np.sum(u * u, axis=0))               # speed field over the full grid
         return rho, u, float(np.max(speed[fluid])), float(np.mean(u[0][fluid]))
