@@ -15,8 +15,9 @@ class Simulation:
     The collision operator is injectable via collide= (contract:
     collide(f, tau, force=None, lattice=D2Q9) -> f_post), with
     collision_operator_BGK as the default. One step = collide -> stream ->
-    boundaries, with boundary conditions applied after streaming on the fluid
-    nodes adjacent to the solid masks."""
+    boundaries, with boundary conditions applied after streaming: each hook
+    receives its own mask and the union solid mask and writes only to nodes
+    that are fluid in that union."""
 
     def __init__(self, nx, ny, tau, rho=1.0, force=None, lattice=D2Q9,
                  collide=collision_operator_BGK):  # collision operator, BGK by default
@@ -42,8 +43,9 @@ class Simulation:
             raise ValueError(f"collide must be callable, got {collide!r}")
         self.collide = collide                                   # contract: collide(f, tau, force=None, lattice=D2Q9) -> f_post
         self.wall = np.zeros((ny, nx), dtype=bool)
-        # list of (mask, bc) pairs applied in order after streaming; default no-slip on the wall mask
-        self.boundaries: list[tuple[np.ndarray, Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]]] = [
+        # list of (mask, bc) pairs applied in order after streaming; default no-slip on the wall mask;
+        # each hook receives its own mask and the union solid mask: bc(f, f_post, mask, solid) -> g
+        self.boundaries: list[tuple[np.ndarray, Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray], np.ndarray]]] = [
             (self.wall, BCs_no_slip)
         ]
         self.f = equilibrium(self.rho, np.zeros((D, ny, nx)), lattice=self.lattice)  # f starts at rest
@@ -69,7 +71,8 @@ class Simulation:
         """One time step: BGK collide (with force) everywhere, revert to the
         pre-collision state at the solid nodes (the union of all boundary masks),
         stream (periodic np.roll), then apply each (mask, bc) boundary hook in
-        order on the fluid nodes adjacent to the solid masks."""
+        order, passing the union solid mask so each hook writes only to
+        union-fluid nodes."""
         solid = self._solid()                                 # union of all boundary masks
         f_post = self.collide(self.f, self.tau, force=self.force, lattice=self.lattice)  # collide (and force) everywhere first
         # Solid nodes are not collided: their populations never influence the fluid, because every
@@ -77,7 +80,7 @@ class Simulation:
         f_post[:, solid] = self.f[:, solid]                   # undo collision+forcing at solid nodes
         self.f = streaming_operator(f_post, lattice=self.lattice)  # stream (periodic np.roll)
         for mask, bc in self.boundaries:                      # post-streaming boundary hooks
-            self.f = bc(self.f, f_post, mask)                 # fill populations that streamed in from solids
+            self.f = bc(self.f, f_post, mask, solid)          # hooks receive the union solid mask and write only to union-fluid nodes
 
     def run(self, n_steps):
         """Advance the simulation by n_steps time steps."""

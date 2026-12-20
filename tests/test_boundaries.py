@@ -7,6 +7,7 @@ import pytest
 from lbm_ai.boundaries import (BCs_check_mask, BCs_free_slip, BCs_no_slip,
                                BCs_pressure_zou_he, BCs_velocity_zou_he)
 from lbm_ai.core import macroscopic_observables
+from lbm_ai.simulation import Simulation
 
 
 def test_check_mask_wrong_shape_raises():
@@ -135,3 +136,26 @@ def test_zou_he_pressure_prescribes_rho_and_zero_tangential_velocity(side):
     rho, u = macroscopic_observables(g)
     assert np.max(np.abs(rho[:, col] - 1.3)) < 1e-12  # prescribed rho, exactly
     assert np.max(np.abs(u[1, :, col])) < 1e-12  # zero tangential velocity, exactly
+
+
+def test_overlapping_no_slip_masks_conserve_mass():
+    """Two overlapping no-slip masks — a bottom wall row and a disk intersecting it — each with
+    its own BCs_no_slip entry in sim.boundaries. Each hook must write only to nodes that are fluid
+    in the union of all masks: with own-mask targets each hook writes into the other's solid nodes
+    and global mass drifts; with union-solid targets no hook writes into any solid node."""
+    nx, ny = 24, 16                                   # small grid keeps the run cheap
+    sim = Simulation(nx, ny, 0.8, rho=1.0)            # moderate viscosity for a stable run
+    mask_bottom = np.zeros((ny, nx), dtype=bool)      # bottom wall row mask
+    mask_bottom[0, :] = True                          # the whole bottom row is solid
+    x = np.arange(nx)[None, :]                        # (1, nx) column indices
+    y = np.arange(ny)[:, None]                        # (ny, 1) row indices
+    cx, cy, radius = nx // 3, 2, 3.0                  # off-center disk: breaks x-mirror symmetry
+    mask_disk = (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2  # disk dips into the bottom wall row
+    sim.boundaries = [(mask_bottom, BCs_no_slip), (mask_disk, BCs_no_slip)]  # one hook per mask
+    u = np.zeros((2, ny, nx))                         # initial velocity field, shape (2, ny, nx)
+    u[0] = 0.05                                       # small uniform stream in x
+    sim.initialize(1.0, u)                            # uniform density with a small velocity
+    mass0 = float(macroscopic_observables(sim.f)[0].sum())  # global mass, solid nodes included
+    sim.run(300)                                      # long run so any mass drift accumulates
+    mass1 = float(macroscopic_observables(sim.f)[0].sum())  # global mass after the run
+    assert abs(mass1 - mass0) <= 1e-12 * mass0        # global mass conserved to machine precision
