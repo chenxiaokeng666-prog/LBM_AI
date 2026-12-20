@@ -93,7 +93,8 @@ the boolean solid masks**: each hook reconstructs the populations that
 streamed in from inside the solid. The signature is
 `bc(f, f_post, mask, solid)` with `f` the post-streaming state, `f_post`
 the post-collision, pre-streaming state, `mask` the hook's own solid mask
-and `solid` the union of all masks. Hooks write only fluid nodes of the
+and `solid` the union of all masks (direct calls may omit `solid`, which
+then defaults to the hook's own mask). Hooks write only fluid nodes of the
 union (`~solid`), so no hook can corrupt another hook's solids (asserted
 directly by the overlapping-masks isolation test). `BCs_periodic`'s refill
 of solid edge nodes is the one documented exception, keeping solid contents
@@ -123,12 +124,6 @@ applies the hooks in list order.
   `Simulation` validates on the first `step()` that every edge is fully
   solid in the union or covered by this hook, else `ValueError` naming the
   edge.
-- `BCs_no_slip_exact_mass`: identical fluid update to `BCs_no_slip`, with
-  the hook's net mass change subtracted from the solid nodes' rest
-  populations (which the fluid never reads), keeping the global mass sum
-  exact. Only `cylinder` uses it; under the fluid-only mass convention it
-  is redundant (plain `BCs_no_slip` conserves the fluid-only mass equally
-  well).
 - **Open-boundary mask convention:** the Zou-He and outflow masks are
   one-node-thick solid strips, constant along y, flush with exactly one
   x-edge (column 0 or `nx-1`); the scheme acts on the adjacent fluid column
@@ -236,12 +231,11 @@ conserved there.
   centerline equals the prescribed parabola and that the outlet does not
   distort it.
 - **Cylinder (Kármán vortex street):** the forced channel with a circular
-  no-slip obstacle merged into the wall mask, `BCs_no_slip_exact_mass`,
-  parabolic IC plus a deterministic 1% `u_y` symmetry-breaking seed
-  (grid-parity independent shedding). Diagnostics include a wake probe
-  `u_y` at `(3/4 nx, ny/2)`; `finalize` estimates `Re = U*D/nu` and
-  `St = f*D/U` from zero crossings of the probe trace in the developed
-  window.
+  no-slip obstacle merged into the wall mask, parabolic IC plus a
+  deterministic 1% `u_y` symmetry-breaking seed (grid-parity independent
+  shedding). Diagnostics include a wake probe `u_y` at `(3/4 nx, ny/2)`;
+  `finalize` estimates `Re = U*D/nu` and `St = f*D/U` from zero crossings of
+  the probe trace in the developed window.
 - **Cylinder wake, open channel (`cylinder_wake`):** the Kármán street in
   an open channel instead of a forced periodic one: uniform Zou-He velocity
   inlet `u_in`, selectable convective/zero-gradient outflow, free-slip
@@ -252,8 +246,8 @@ conserved there.
   `u_y` (at `cx + 4R`, clamped inside the domain) and compares against the
   empirical circular-cylinder correlation `St = 0.212*(1 - 21.2/Re)`. The
   configured radius is used as-is (mask, probe, `D`):
-  `Config.__post_init__` rejects a disk that does not fit the grid with
-  `ValueError` (a disk just touching the domain edge is accepted).
+  `Config.__post_init__` rejects a disk that does not fit strictly inside
+  the grid with `ValueError`.
 - **Kelvin-Helmholtz:** fully periodic box (no walls, no force) with smooth
   counter-flowing streams
   `u_x(y) = u0*tanh(ny/(2*pi*delta) * sin(2*pi*y/ny))` (shear layers at

@@ -50,9 +50,9 @@ LBM_AI/
 `lbm_ai/__init__.py` re-exports `Simulation`, the core helpers
 (`equilibrium`, `collision_operator_BGK`, `streaming_operator`,
 `macroscopic_observables`, `c`, `w`, `opp`), `BCs_check_mask`,
-`BCs_no_slip`, `BCs_free_slip`, and `__version__`. The Zou-He, outflow,
-exact-mass and periodic BCs are **not** re-exported and must be imported
-from `lbm_ai.boundaries`.
+`BCs_no_slip`, `BCs_free_slip`, and `__version__`. The Zou-He, outflow and
+periodic BCs are **not** re-exported and must be imported from
+`lbm_ai.boundaries`.
 
 ## The Simulation and the step order
 
@@ -92,10 +92,11 @@ Every hook in `Simulation.boundaries` shares one contract: the signature is
 adjacent to the hook's boolean solid mask**, reconstructing the populations
 that streamed in from inside the solid — `f` post-streaming, `f_post`
 post-collision pre-streaming, `mask` the hook's own mask, `solid` the union
-of all masks. Hooks write only union-fluid nodes (`~solid`), so no hook can
-corrupt another hook's solids. Wall-hook neighbour detection is wrap-aware
-(`np.roll` lookups), safe unconditionally behind the first-step edge-coverage
-validation. The schemes and their formulas are documented in
+of all masks (in direct calls `solid` is optional and defaults to the
+hook's own mask). Hooks write only union-fluid nodes (`~solid`), so no hook
+can corrupt another hook's solids. Wall-hook neighbour detection is
+wrap-aware (`np.roll` lookups), safe unconditionally behind the first-step
+edge-coverage validation. The schemes and their formulas are documented in
 [PHYSICS.md](PHYSICS.md).
 
 ## Conventions
@@ -114,9 +115,9 @@ validation. The schemes and their formulas are documented in
 - **Mass is fluid-only everywhere:** the `mass` diagnostic and all mass
   assertions count fluid nodes only; solid parked values are non-physical
   by convention; global mass is asserted nowhere.
-- **Plain hooks vs factories:** `BCs_no_slip`, `BCs_no_slip_exact_mass`,
-  `BCs_free_slip`, `BCs_outflow_zero_gradient`, `BCs_periodic` are plain
-  functions; `BCs_velocity_zou_he(u)`, `BCs_pressure_zou_he(rho)`,
+- **Plain hooks vs factories:** `BCs_no_slip`, `BCs_free_slip`,
+  `BCs_outflow_zero_gradient`, `BCs_periodic` are plain functions;
+  `BCs_velocity_zou_he(u)`, `BCs_pressure_zou_he(rho)`,
   `BCs_outflow_convective(U_c=None)` are factories returning closures.
   `poiseuille.OUTFLOWS` and `cylinder_wake.OUTFLOWS` map an outlet name to
   a one-argument cfg-taking factory `lambda cfg: <hook>`.
@@ -154,12 +155,12 @@ depends on `Config.driver` at runtime) and is covered by
 the simulation via `case.build(cfg)`, steps it, logs `case.diagnostics(sim)`
 every `cfg.log_every` steps, captures `case.snapshot(sim)` at step 0, every
 `cfg.snapshot_every` steps and the final step, and writes
-`<outdir>/<YYYYmmdd-HHMMSS>/{history.csv, config.json, final.npz` (plus
+`<outdir>/<YYYYmmdd-HHMMSS>/{history.csv, config.json, final.npz}` (plus
 PNGs via `case.finalize` when `--plot` is given). The output directory name
 gets a `-1`, `-2`, ... suffix if the path already exists. `history.csv` is
-written by `csv.DictWriter.writerows` without `writeheader()`, so the file
-is headerless: the first line is data, and the column order is `step`
-followed by the diagnostics names of the first logged row.
+written by `csv.DictWriter` with the first logged row's keys as the
+fieldnames and `writeheader()` called, so the first line is the header:
+`step` first, then the diagnostics names; one data row per logged step.
 `snapshots.npz` is written only when the case actually produced snapshots;
 snapshots are buffered in RAM for the whole run and written once at the
 end. Integer log values print as plain integers, floats in scientific
