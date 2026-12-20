@@ -30,6 +30,20 @@ def _unique_outdir(base):
     return outdir
 
 
+def _check_divergence(sim, step):
+    """Abort early if populations become non-finite or fluid density goes non-positive."""
+    if not np.isfinite(sim.f).all():
+        raise RuntimeError(f"Simulation diverged at step {step}: non-finite populations in f")
+    rho = np.sum(sim.f, axis=0)
+    solid = getattr(sim, "solid", None)
+    fluid_rho = rho[~solid] if solid is not None else rho
+    if fluid_rho.size > 0 and not np.all(fluid_rho > 0.0):
+        min_rho = float(np.min(fluid_rho))
+        raise RuntimeError(
+            f"Simulation diverged at step {step}: non-positive fluid density (min rho={min_rho:.6e})"
+        )
+
+
 def run_case(case, cfg):
     """Build the simulation from a case module, run cfg.steps, record diagnostics
     and snapshots, write outputs. Returns (sim, history, snapshots)."""
@@ -42,6 +56,7 @@ def run_case(case, cfg):
         if step > 0:
             sim.step()                                # collide -> revert solids -> stream -> boundaries
         if step == 0 or step % cfg.log_every == 0 or step == cfg.steps:
+            _check_divergence(sim, step)
             row = {"step": step, **case.diagnostics(sim)}
             history.append(row)
             print("  ".join(f"{k}={_format_log_value(v)}" for k, v in row.items()))
