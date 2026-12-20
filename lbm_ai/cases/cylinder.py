@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import BCs_no_slip_exact_mass
+from ..boundaries import BCs_no_slip_exact_mass, BCs_periodic
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
@@ -43,7 +43,7 @@ def build(cfg):
     y = np.arange(cfg.ny)[:, None]                 # (ny, 1) row indices
     cx, cy = cfg.nx // 4, cfg.ny // 2              # obstacle center: a quarter into the domain, mid-height
     sim.wall |= (x - cx) ** 2 + (y - cy) ** 2 < cfg.radius ** 2  # circular obstacle merged into the wall mask
-    sim.boundaries = [(sim.wall, BCs_no_slip_exact_mass)]  # walls + cylinder: one no-slip mask with exact-mass bookkeeping
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (sim.wall, BCs_no_slip_exact_mass)]  # periodic hook first: its refill reproduces the old wrapped streaming, then the exact-mass wall overwrites its targets
     H_eff = cfg.ny - 2                             # wall planes half a lattice spacing outside the solid rows
     y_c = (cfg.ny - 1) / 2.0                       # center of the fluid band between the solid rows
     u_max = cfg.force_x * H_eff ** 2 / (8.0 * sim.nu)  # analytic centerline velocity of the unobstructed channel
@@ -61,11 +61,11 @@ def probe(cfg):
 
 
 def diagnostics(sim):
-    """Mass, max |u|, mean u_x (fluid nodes only) and the wake-centerline probe u_y."""
+    """Fluid-only mass, max |u|, mean u_x (fluid nodes only) and the wake-centerline probe u_y."""
     rho, u, u_max, mean_ux = sim.flow_observables()  # scalars exclude the solid mask (walls + cylinder)
     py, px = sim.probe                              # probe row/column stored by build
     probe_uy = float(u[1, py, px])                  # u_y at the wake-centerline probe
-    return {"mass": float(rho.sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}
+    return {"mass": float(rho[~sim.solid].sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}  # fluid-only mass
 
 
 def snapshot(sim):

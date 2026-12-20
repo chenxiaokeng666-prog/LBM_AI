@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from lbm_ai.boundaries import (BCs_check_mask, BCs_free_slip, BCs_no_slip,
-                               BCs_no_slip_exact_mass, BCs_pressure_zou_he, BCs_velocity_zou_he)
+                               BCs_no_slip_exact_mass, BCs_periodic, BCs_pressure_zou_he,
+                               BCs_velocity_zou_he)
 from lbm_ai.core import macroscopic_observables
 from lbm_ai.simulation import Simulation
 
@@ -157,7 +158,8 @@ def test_overlapping_no_slip_masks_conserve_mass():
     y = np.arange(ny)[:, None]                        # (ny, 1) row indices
     cx, cy, radius = nx // 3, 2, 3.0                  # off-center disk: breaks x-mirror symmetry
     mask_disk = (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2  # disk dips into the bottom wall row
-    sim.boundaries = [(mask_bottom, BCs_no_slip_exact_mass), (mask_disk, BCs_no_slip_exact_mass)]  # one exact-mass hook per mask
+    sim.boundaries = [(np.zeros((ny, nx), dtype=bool), BCs_periodic)]  # periodic hook first: its refill reproduces the old wrapped streaming
+    sim.boundaries += [(mask_bottom, BCs_no_slip_exact_mass), (mask_disk, BCs_no_slip_exact_mass)]  # one exact-mass hook per mask, overwriting the refill at their targets
     u = np.zeros((2, ny, nx))                         # initial velocity field, shape (2, ny, nx)
     u[0] = 0.05                                       # small uniform stream in x
     sim.initialize(1.0, u)                            # uniform density with a small velocity

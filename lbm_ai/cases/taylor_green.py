@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..boundaries import BCs_periodic
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
@@ -53,7 +54,7 @@ def ke_decay_rate(cfg, sim):
 def build(cfg):
     """Build the fully periodic box initialized with the single-cell Taylor-Green vortex."""
     sim = Simulation(cfg.nx, cfg.ny, cfg.tau, rho=cfg.rho)  # periodic BGK box
-    sim.boundaries = []  # fully periodic: no boundary conditions
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic)]  # fully periodic: one explicit periodic hook
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0))  # f = f_eq(rho, u_TG)
     return sim
 

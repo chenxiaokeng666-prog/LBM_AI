@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..boundaries import (BCs_no_slip, BCs_no_slip_exact_mass, BCs_outflow_convective,
-                          BCs_outflow_zero_gradient, BCs_pressure_zou_he,
+                          BCs_outflow_zero_gradient, BCs_pressure_zou_he, BCs_periodic,
                           BCs_velocity_zou_he)
 from ..simulation import Simulation
 from .base import CaseConfig
@@ -86,7 +86,7 @@ def build(cfg):
         u_max = cfg.force_x * (cfg.ny - 2) ** 2 / (8.0 * sim.nu)  # analytic centerline velocity for H_eff
         u0 = np.zeros((2, cfg.ny, cfg.nx))         # initial velocity field, shape (2, ny, nx)
         u0[0] = parabola(cfg, u_max)[:, None]       # start near the steady state, broadcast over x
-        sim.boundaries = [(sim.wall, BCs_no_slip_exact_mass)]  # exact-mass walls: the total mass stays exact
+        sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (sim.wall, BCs_no_slip_exact_mass)]  # periodic hook first: its refill reproduces the old wrapped streaming, then the exact-mass wall overwrites its targets
         sim.initialize(cfg.rho, u0)                 # f = equilibrium(rho, u0)
         return sim
     mask_in = np.zeros((cfg.ny, cfg.nx), dtype=bool)  # one-node solid strip on the left edge
@@ -105,9 +105,9 @@ def build(cfg):
 
 
 def diagnostics(sim):
-    """Mass, max |u| and mean u_x of the current state."""
+    """Fluid-only mass, max |u| and mean u_x of the current state."""
     rho, u, u_max, mean_ux = sim.flow_observables()
-    return {"mass": float(rho.sum()), "u_max": u_max, "mean_ux": mean_ux}
+    return {"mass": float(rho[~sim.solid].sum()), "u_max": u_max, "mean_ux": mean_ux}  # fluid-only mass
 
 
 def finalize(sim, history, snapshots, cfg, outdir):

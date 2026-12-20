@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..boundaries import BCs_periodic
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
@@ -47,7 +48,7 @@ def build(cfg):
     """Build the fully periodic box initialized with the smooth shear layer plus sine seed."""
     amplitude = cfg.amplitude if cfg.amplitude is not None else 0.01 * cfg.u0  # seed fallback
     sim = Simulation(cfg.nx, cfg.ny, cfg.tau, rho=cfg.rho)  # periodic BGK box
-    sim.boundaries = []  # fully periodic: no boundary conditions
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic)]  # fully periodic: one explicit periodic hook
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0, cfg.delta, amplitude))  # f = f_eq(rho, u)
     return sim
 

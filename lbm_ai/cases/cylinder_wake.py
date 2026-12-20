@@ -81,11 +81,11 @@ def probe(cfg):
 
 
 def diagnostics(sim):
-    """Mass, max |u|, mean u_x (fluid nodes only) and u_y at the downstream probe."""
+    """Fluid-only mass, max |u|, mean u_x (fluid nodes only) and u_y at the downstream probe."""
     rho, u, u_max, mean_ux = sim.flow_observables()  # scalars exclude all solid masks
     py, px = sim.probe                              # probe row/column stored by build
     probe_uy = float(u[1, py, px])                 # u_y at the probe
-    return {"mass": float(rho.sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}
+    return {"mass": float(rho[~sim.solid].sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}  # fluid-only mass
 
 
 def snapshot(sim):

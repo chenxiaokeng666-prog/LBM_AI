@@ -31,12 +31,13 @@ def okubo_weiss(u):
 
 
 def periodic_diagnostics(sim):
-    """Mass, kinetic energy, enstrophy, max |u| and max |u_y| of the current state."""
+    """Fluid-only mass, kinetic energy, enstrophy, max |u| and max |u_y| of the current state."""
     rho, u = macroscopic_observables(sim.f)               # macroscopic fields from f
     speed = np.sqrt(np.sum(u * u, axis=0))               # |u| on the (ny, nx) grid
     omega = vorticity(u)                                 # vorticity field
+    fluid = ~sim.solid                                   # fluid nodes = complement of the union solid mask
     return {
-        "mass": float(rho.sum()),                        # total mass (conserved)
+        "mass": float(rho[fluid].sum()),                 # fluid-only mass (solid nodes excluded)
         "ke": float(0.5 * np.sum(rho * speed ** 2)),     # global kinetic energy
         "enstrophy": float(0.5 * np.sum(rho * omega ** 2)),  # global enstrophy
         "u_max": float(speed.max()),                     # peak speed

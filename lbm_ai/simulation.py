@@ -4,7 +4,7 @@ from typing import Callable
 import numpy as np
 
 from .core import collision_operator_BGK, equilibrium, macroscopic_observables, streaming_operator
-from .boundaries import BCs_no_slip_exact_mass
+from .boundaries import BCs_no_slip_exact_mass, BCs_periodic
 from .lattices import D2Q9
 
 
@@ -17,7 +17,10 @@ class Simulation:
     collision_operator_BGK as the default. One step = collide -> stream ->
     boundaries, with boundary conditions applied after streaming: each hook
     receives its own mask and the union solid mask and writes only to nodes
-    that are fluid in that union."""
+    that are fluid in that union (BCs_periodic excepted: it refills all
+    from-outside slots to keep wrapped streaming bitwise exact). On the first
+    step, each domain edge must be fully solid in the union mask or covered by
+    BCs_periodic, otherwise a ValueError is raised."""
 
     def __init__(self, nx, ny, tau, rho=1.0, force=None, lattice=D2Q9,
                  collide=collision_operator_BGK):  # collision operator, BGK by default
@@ -49,6 +52,7 @@ class Simulation:
             (self.wall, BCs_no_slip_exact_mass)
         ]
         self.f = equilibrium(self.rho, np.zeros((D, ny, nx)), lattice=self.lattice)  # f starts at rest
+        self._coverage_checked = False                          # lazy edge-coverage validation flag: checked on the first step only
 
     @property
     def nu(self):
@@ -62,17 +66,42 @@ class Simulation:
             solid |= mask                                 # merge each mask into the union (in-place masks work)
         return solid                                      # boolean (ny, nx) grid of solid nodes
 
+    @property
+    def solid(self):
+        """Union of all boundary masks: the solid nodes excluded from collision and fluid-only diagnostics."""
+        return self._solid()                              # public accessor for the case layer
+
     def initialize(self, rho, u):
         """Set f = equilibrium(rho, u); rho and u may be scalars or fields
         (u of shape (2, ny, nx))."""
         self.f = equilibrium(rho, u, lattice=self.lattice)
 
+    def _check_edge_coverage(self):
+        """Lazy first-step edge-coverage validation: each domain edge must be either fully
+        solid in the union mask or covered by the periodic hook BCs_periodic, otherwise
+        plain-shift streaming would silently drop populations at that edge."""
+        if self._coverage_checked:                              # cache: validation runs once per simulation
+            return
+        solid = self._solid()                                   # union of all boundary masks
+        periodic = any(bc is BCs_periodic for _, bc in self.boundaries)  # identity check for the periodic hook
+        edges = {                                               # name -> fully-solid check for each domain edge
+            "bottom row": bool(solid[0, :].all()),              # bottom edge fully solid?
+            "top row": bool(solid[-1, :].all()),                # top edge fully solid?
+            "left column": bool(solid[:, 0].all()),             # left edge fully solid?
+            "right column": bool(solid[:, -1].all()),           # right edge fully solid?
+        }
+        for name, fully_solid in edges.items():                 # check each of the four edges
+            if not fully_solid and not periodic:                # fluid edge without the periodic hook
+                raise ValueError(f"edge {name} is not fully solid and no BCs_periodic hook is registered")  # name the edge
+        self._coverage_checked = True                           # cache the result: validation runs once
+
     def step(self):
         """One time step: BGK collide (with force) everywhere, revert to the
         pre-collision state at the solid nodes (the union of all boundary masks),
-        stream (periodic np.roll), then apply each (mask, bc) boundary hook in
-        order, passing the union solid mask so each hook writes only to
-        union-fluid nodes."""
+        stream (plain in-domain shift, no wrap-around), then apply each (mask, bc)
+        boundary hook in order, passing the union solid mask; BCs_periodic refills
+        all from-outside slots, every other hook writes only to union-fluid nodes."""
+        self._check_edge_coverage()                             # lazy first-step edge-coverage validation
         solid = self._solid()                                 # union of all boundary masks
         f_post = self.collide(self.f, self.tau, force=self.force, lattice=self.lattice)  # collide (and force) everywhere first
         # Solid nodes are not collided: their populations never influence the fluid, because every

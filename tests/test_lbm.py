@@ -1,6 +1,7 @@
 """Tests for the D2Q9 BGK LBM framework: mass conservation and the equilibrium round trip."""
 import numpy as np
 
+from lbm_ai.boundaries import BCs_periodic
 from lbm_ai.core import equilibrium, macroscopic_observables
 from lbm_ai.simulation import Simulation
 
@@ -12,6 +13,7 @@ def make_channel(nx, ny, tau, f_x, rho=1.0):
     sim = Simulation(nx, ny, tau, rho=rho, force=force)
     sim.wall[0, :] = True
     sim.wall[-1, :] = True
+    sim.boundaries.insert(0, (np.zeros((ny, nx), dtype=bool), BCs_periodic))  # periodic hook first: its refill reproduces the old wrapped streaming before the wall hook writes
     return sim
 
 

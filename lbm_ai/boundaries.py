@@ -3,7 +3,10 @@ the boolean solid masks (shape (ny, nx)): each scheme reconstructs the
 populations that streamed in from inside the solid. Hook contract:
 bc(f, f_post, mask, solid) -> g, with mask the hook's own mask and solid the
 union of all boundary masks; hooks write only to nodes that are fluid in that
-union. Direct calls may omit solid, which then defaults to the hook's own mask."""
+union. Direct calls may omit solid, which then defaults to the hook's own mask.
+BCs_periodic is the exception: it refills every from-outside slot (fluid and solid)
+so plain-shift streaming plus the periodic hook is bitwise identical to wrapped
+np.roll streaming, keeping total mass conserved."""
 import numpy as np
 
 from .core import c, opp
@@ -90,6 +93,44 @@ def BCs_free_slip(f, f_post, mask, solid=None):
     else:
         raise ValueError("free-slip mask must be constant along x or y (axis-aligned wall)")  # reject generic masks
     return g                                                 # post-boundary state
+
+
+def BCs_periodic(f, f_post, mask, solid=None):
+    """Explicit periodic boundary hook: refills the populations that plain-shift streaming
+    could not deliver because their source lies outside the domain. The mask must be
+    all-False (this hook owns no solids); it is registered as
+    (np.zeros((ny, nx), dtype=bool), BCs_periodic). For each moving direction, every node
+    whose streaming source (y - c_iy, x - c_ix) lies outside the domain (corners included)
+    receives the value the old wrapped streaming would have delivered: the fully wrapped
+    f_post (np.roll reads are fine here; the wrap danger was in writes and mask lookups).
+    Refills cover fluid and solid nodes alike: plain shift drops populations leaving the
+    domain, and refilling solid from-outside slots too is what keeps total mass conserved
+    and the whole state bitwise identical to wrapped streaming. This amends the union-solid
+    write contract for this hook only; every other scheme still writes only to union-fluid
+    nodes. One hook serves both fully periodic domains and 'periodic in x, walls in y'
+    domains with no configuration."""
+    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
+    if mask.any():                                          # this hook owns no solids
+        raise ValueError("BCs_periodic mask must be all-False (it owns no solids)")  # reject solid-owning masks
+    g = f.copy()                                            # start from the streamed state, overwrite in place
+    ny, nx = mask.shape                                     # spatial shape of the domain
+    for i in range(1, len(c)):                              # moving directions only (rest does not stream)
+        dy, dx = int(c[i, 1]), int(c[i, 0])                 # (row, column) displacement of population i
+        rows_out = np.zeros(ny, dtype=bool)                 # destination rows whose source row is outside
+        if dy > 0:                                          # source row y - dy < 0 for the leading rows
+            rows_out[:dy] = True                            # mark the leading rows
+        elif dy < 0:                                        # source row y - dy >= ny for the trailing rows
+            rows_out[dy:] = True                            # mark the trailing rows
+        cols_out = np.zeros(nx, dtype=bool)                 # destination columns whose source column is outside
+        if dx > 0:                                          # source column x - dx < 0 for the leading columns
+            cols_out[:dx] = True                            # mark the leading columns
+        elif dx < 0:                                        # source column x - dx >= nx for the trailing columns
+            cols_out[dx:] = True                            # mark the trailing columns
+        target = rows_out[:, None] | cols_out[None, :]      # from-outside nodes (one or both axes, corners included)
+        if target.any():                                    # guard: nothing to refill when no source is outside
+            wrapped = np.roll(f_post[i], shift=(dy, dx), axis=(0, 1))  # old wrapped delivery for this direction
+            g[i, target] = wrapped[target]                  # refill every from-outside slot with the wrapped value
+    return g                                                # post-boundary state
 
 
 def _edge_strip(f, mask, what):

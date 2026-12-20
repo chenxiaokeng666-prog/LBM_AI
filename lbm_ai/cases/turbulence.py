@@ -5,6 +5,7 @@ from dataclasses import dataclass  # Config is a dataclass
 
 import numpy as np  # FFT-based spectral initial condition
 
+from ..boundaries import BCs_periodic  # explicit periodic boundary hook
 from ..core import equilibrium, macroscopic_observables  # f_eq and rho, u from f
 from ..simulation import Simulation  # sim object built in build()
 from .base import CaseConfig  # shared run-control fields
@@ -50,7 +51,7 @@ def initial_velocity(nx, ny, u0, k_cut, seed):
 def build(cfg):
     """Build the fully periodic box initialized with a band-limited random velocity field."""
     sim = Simulation(cfg.nx, cfg.ny, cfg.tau, rho=cfg.rho)
-    sim.boundaries = []  # fully periodic: no boundary conditions
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic)]  # fully periodic: one explicit periodic hook
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0, cfg.k_cut, cfg.seed))
     return sim
 

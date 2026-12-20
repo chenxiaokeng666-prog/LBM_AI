@@ -24,12 +24,19 @@ def collision_operator_BGK(f, tau, force=None, lattice=D2Q9):
 
 
 def streaming_operator(f, lattice=D2Q9):
-    """Stream each population along c_i with np.roll (periodic wrap-around)."""
-    out = np.empty_like(f)  # post-streaming state
-    axes = tuple(range(f.ndim - 1))  # spatial axes of one population slice
+    """Stream each population one node along c_i within the domain (plain in-domain shift,
+    no wrap-around). The output is zero-initialized, so every position whose source lies
+    outside the domain holds 0 until a boundary hook fills it (e.g. BCs_periodic)."""
+    out = np.zeros_like(f)  # zero-initialized: from-outside positions stay 0 until a hook fills them
+    ny, nx = f.shape[1], f.shape[2]  # spatial shape of one population slice
     for i in range(len(lattice.c)):  # every population of this lattice
-        out[i] = np.roll(f[i], shift=tuple(lattice.c[i])[::-1], axis=axes)  # one node along c_i (components reversed: axis 0 is the last c column)
-    return out
+        dy, dx = int(lattice.c[i, 1]), int(lattice.c[i, 0])  # (row, column) displacement of population i
+        dst_y = slice(max(0, dy), min(ny, ny + dy))  # destination rows whose source row is in-domain
+        dst_x = slice(max(0, dx), min(nx, nx + dx))  # destination columns whose source column is in-domain
+        src_y = slice(dst_y.start - dy, dst_y.stop - dy)  # source rows = destination rows - dy
+        src_x = slice(dst_x.start - dx, dst_x.stop - dx)  # source columns = destination columns - dx
+        out[i, dst_y, dst_x] = f[i, src_y, src_x]  # copy the in-domain overlap; the rest stays 0
+    return out  # post-streaming state
 
 
 def macroscopic_observables(f, lattice=D2Q9):
