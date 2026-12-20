@@ -276,3 +276,159 @@ def test_convective_outflow_reset_reproduces_fresh_run():
     second = run_with(reused)
     np.testing.assert_array_equal(first, fresh)
     np.testing.assert_array_equal(second, fresh)
+
+
+# --- Issue #33: direct tests for the outflow schemes and the _edge_strip checks ---
+
+
+def _strip(ny, nx, side):
+    m = np.zeros((ny, nx), dtype=bool)
+    m[:, 0 if side == "left" else -1] = True
+    return m
+
+
+def _distinct_state(ny=5, nx=8, seed=0):
+    rng = np.random.default_rng(seed)
+    return rng.uniform(0.5, 1.5, size=(9, ny, nx))
+
+
+UNKNOWNS = {"left": (1, 5, 8), "right": (3, 6, 7)}
+
+
+def _cols(side, nx):
+    """(strip column, BC column, interior column) for a strip on `side`."""
+    return (0, 1, 2) if side == "left" else (nx - 1, nx - 2, nx - 3)
+
+
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_zero_gradient_outflow_copies_interior_unknowns_only(side):
+    """Unknown populations at the BC column are copied from the interior column;
+    every other population and every other column is left as streamed."""
+    ny, nx = 5, 8
+    f = _distinct_state(ny, nx)
+    f_post = f + 100.0  # the scheme reads f, never f_post
+    g = BCs_outflow_zero_gradient(f, f_post, _strip(ny, nx, side))
+    _, bc_col, interior_col = _cols(side, nx)
+    expected = f.copy()
+    for i in UNKNOWNS[side]:
+        expected[i, :, bc_col] = f[i, :, interior_col]
+    np.testing.assert_array_equal(g, expected)
+    assert not np.shares_memory(g, f)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_zero_gradient_outflow_skips_rows_solid_in_the_union(side):
+    """Rows that are solid through another (wall) mask in the union keep the
+    streamed value instead of receiving the interior copy."""
+    ny, nx = 5, 8
+    f = _distinct_state(ny, nx, seed=1)
+    mask = _strip(ny, nx, side)
+    solid = mask.copy()
+    solid[0, :] = True
+    solid[-1, :] = True
+    g = BCs_outflow_zero_gradient(f, f, mask, solid=solid)
+    _, bc_col, interior_col = _cols(side, nx)
+    for i in UNKNOWNS[side]:
+        np.testing.assert_array_equal(g[i, 1:-1, bc_col], f[i, 1:-1, interior_col])
+        np.testing.assert_array_equal(g[i, [0, -1], bc_col], f[i, [0, -1], bc_col])
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_convective_outflow_first_call_falls_back_to_zero_gradient(side):
+    ny, nx = 5, 8
+    f = _distinct_state(ny, nx, seed=2)
+    mask = _strip(ny, nx, side)
+    conv = BCs_outflow_convective(U_c=0.3)(f, f, mask)
+    zg = BCs_outflow_zero_gradient(f, f, mask)
+    np.testing.assert_array_equal(conv, zg)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_convective_outflow_reuses_previous_step_state(side):
+    """Second call: f_new = f_prev[bc] - U_c * (f_prev[bc] - f_prev[interior]),
+    where the previous BC slice is what the first call wrote (the zero-gradient copy)."""
+    ny, nx = 5, 8
+    uc = 0.4
+    mask = _strip(ny, nx, side)
+    bc = BCs_outflow_convective(U_c=uc)
+    f1 = _distinct_state(ny, nx, seed=3)
+    f2 = _distinct_state(ny, nx, seed=4)
+    bc(f1, f1, mask)
+    g2 = bc(f2, f2, mask)
+    _, bc_col, interior_col = _cols(side, nx)
+    expected = f2.copy()
+    for i in UNKNOWNS[side]:
+        prev_bc = f1[i, :, interior_col]  # first call copied the interior column
+        prev_int = f1[i, :, interior_col]
+        expected[i, :, bc_col] = prev_bc - uc * (prev_bc - prev_int)
+    np.testing.assert_array_equal(g2, expected)
+
+    # A third call uses the second call's stored slices, not the first call's.
+    f3 = _distinct_state(ny, nx, seed=5)
+    g3 = bc(f3, f3, mask)
+    expected3 = f3.copy()
+    for k, i in enumerate(UNKNOWNS[side]):
+        prev_bc = expected[i, :, bc_col]
+        prev_int = f2[i, :, interior_col]
+        expected3[i, :, bc_col] = prev_bc - uc * (prev_bc - prev_int)
+    np.testing.assert_array_equal(g3, expected3)
+
+    # After reset() the next call is a first call again.
+    bc.reset()
+    np.testing.assert_array_equal(bc(f3, f3, mask), BCs_outflow_zero_gradient(f3, f3, mask))
+
+
+def test_convective_outflow_clamps_convection_velocity():
+    """|U_c| > 1 is clamped to 1 for explicit upwind stability."""
+    ny, nx = 5, 8
+    mask = _strip(ny, nx, "right")
+    f1 = _distinct_state(ny, nx, seed=6)
+    f2 = _distinct_state(ny, nx, seed=7)
+    big = BCs_outflow_convective(U_c=5.0)
+    one = BCs_outflow_convective(U_c=1.0)
+    big(f1, f1, mask)
+    one(f1, f1, mask)
+    np.testing.assert_array_equal(big(f2, f2, mask), one(f2, f2, mask))
+
+
+def _bad_masks():
+    ny, nx = 4, 6
+    varying = _strip(ny, nx, "left")
+    varying[0, 0] = False                       # not constant along y
+    neither = np.zeros((ny, nx), dtype=bool)     # touches no x-edge
+    both = _strip(ny, nx, "left") | _strip(ny, nx, "right")
+    thick_left = _strip(ny, nx, "left")
+    thick_left[:, 1] = True
+    thick_right = _strip(ny, nx, "right")
+    thick_right[:, -2] = True
+    return {
+        "not constant along y": (varying, "constant along y"),
+        "no edge": (neither, "exactly one x-edge"),
+        "both edges": (both, "exactly one x-edge"),
+        "thick left": (thick_left, "one node thick"),
+        "thick right": (thick_right, "one node thick"),
+    }
+
+
+@pytest.mark.parametrize("scheme", ["zou_he_velocity", "zou_he_pressure", "zero_gradient", "convective"])
+@pytest.mark.parametrize("case", list(_bad_masks()))
+def test_edge_strip_validation_errors(scheme, case):
+    mask, msg = _bad_masks()[case]
+    f = np.ones((9,) + mask.shape)
+    bc = {
+        "zou_he_velocity": BCs_velocity_zou_he((0.05, 0.0)),
+        "zou_he_pressure": BCs_pressure_zou_he(1.0),
+        "zero_gradient": BCs_outflow_zero_gradient,
+        "convective": BCs_outflow_convective(),
+    }[scheme]
+    with pytest.raises(ValueError, match=msg):
+        bc(f, f, mask)
+
+
+@pytest.mark.parametrize("bc", [BCs_velocity_zou_he((0.05, 0.0)), BCs_outflow_zero_gradient])
+def test_edge_strip_rejects_grid_narrower_than_two(bc):
+    f = np.ones((9, 3, 1))
+    with pytest.raises(ValueError, match="too narrow"):
+        bc(f, f, np.ones((3, 1), dtype=bool))
