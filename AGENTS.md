@@ -22,24 +22,36 @@ behind the solver. Per-case default parameters live in each case's
 
 ## Coding rules
 
-1. **Do not rename variables.** Existing names are part of the API.
-2. **Keep changes minimal.** Every edit focuses narrowly on the task at hand;
+1. **Keep changes minimal.** Every edit focuses narrowly on the task at hand;
    no drive-by refactors.
-3. **Comment every line.** Each line carries a short one-line comment
-   explaining its purpose or mechanism, independent of the current configuration.
-4. **Comments must never reference hardcoded numbers.** Parameter values, grid
-   sizes, step counts and tolerances can change at any time; describe the meaning
-   and role of a parameter instead of quoting values.
-5. **Structural consistency across variants.** Implementations of the same
-   concept (collision operators, dimensions, case modules) mirror each other's
-   structure.
-6. **Keep the test suite light and minimal.** It should consist of a few tests
-   checking the most relevant properties. Tests always come from real scenarios,
-   and are never adapted to fix the outcome.
-7. **Be concise, not cryptic.** Code is as short as possible while readable.
-8. **Do not change the core structure.** The overall architecture
+2. **Do not change the core structure.** The overall architecture
    (core / simulation / runner / cases / CLI) is fixed.
-9. **Report mistakes and potential improvements** to the user rather than fixing
+3. **Keep variants consistent where appropriate.** Implementations of the same
+   concept should follow shared structure where practical, while preserving
+   differences required by their behavior or contracts.
+4. **Be concise, not cryptic.** Prefer concise, readable code that honors
+   documented inputs and contracts. Keep required validation, but avoid
+   defensive checks for unsupported or purely hypothetical cases. Create
+   helpers when they meaningfully improve clarity or reuse; do not add them
+   solely for minor efficiency gains.
+5. **Use clear, useful comments.** Explain non-obvious code and, where relevant,
+   its connection to the underlying physics. Refer to [PHYSICS.md](PHYSICS.md)
+   for detailed derivations rather than duplicating them. Avoid hardcoded
+   numbers in comments; describe parameter meanings and roles instead.
+6. **Follow the testing guidance** in the [Testing](#testing) chapter.
+7. **Report mistakes and potential improvements** to the user rather than fixing
    them, unless the fix is explicitly part of the task.
-10. **Exceptions only by explicit instruction.** If in doubt whether a rule
-    applies, ask first.
+
+## Testing
+
+Tests should verify the package's core functionality and important contracts,
+not attempt to cover every detail or catch every possible mistake. Keep the
+suite focused on a few relevant behaviors grounded in real scenarios rather
+than turning it into a comprehensive test package. Do not change expected
+outcomes just to make a test pass; check the implementation against the real
+scenario and documented behavior.
+
+Before creating a PR, run the relevant existing tests and any focused checks
+needed to verify code changes. Do not add permanent tests to the test suite for
+those changes. Use existing tests or temporary tests/scripts, and remove any
+temporary test files or artifacts after verification.
