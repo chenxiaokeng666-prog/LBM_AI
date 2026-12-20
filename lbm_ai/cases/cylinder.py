@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import BCs_no_slip_exact_mass, BCs_periodic
+from ..boundaries import BCs_no_slip, BCs_periodic
 from ..core import macroscopic_observables
 from ..simulation import Simulation
 from .base import CaseConfig
@@ -43,7 +43,7 @@ def build(cfg):
     y = np.arange(cfg.ny)[:, None]                 # (ny, 1) row indices
     cx, cy = cfg.nx // 4, cfg.ny // 2              # obstacle center: a quarter into the domain, mid-height
     sim.wall |= (x - cx) ** 2 + (y - cy) ** 2 < cfg.radius ** 2  # circular obstacle merged into the wall mask
-    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (sim.wall, BCs_no_slip_exact_mass)]  # periodic hook first: its refill reproduces the old wrapped streaming, then the exact-mass wall overwrites its targets
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (sim.wall, BCs_no_slip)]  # periodic hook first: its refill reproduces the old wrapped streaming, then the wall hook overwrites its targets
     H_eff = cfg.ny - 2                             # wall planes half a lattice spacing outside the solid rows
     y_c = (cfg.ny - 1) / 2.0                       # center of the fluid band between the solid rows
     u_max = cfg.force_x * H_eff ** 2 / (8.0 * sim.nu)  # analytic centerline velocity of the unobstructed channel

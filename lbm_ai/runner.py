@@ -51,7 +51,9 @@ def run_case(case, cfg):
             for name, arr in case.snapshot(sim).items():
                 snapshots.setdefault(name, []).append(np.asarray(arr))
     with open(os.path.join(outdir, "history.csv"), "w", newline="") as fh:
-        csv.DictWriter(fh, fieldnames=history[0].keys()).writerows(history)
+        writer = csv.DictWriter(fh, fieldnames=history[0].keys())  # column order: step first, then the diagnostics names
+        writer.writeheader()                                # header row from the first logged row's keys, as documented
+        writer.writerows(history)                           # one data row per logged step
     with open(os.path.join(outdir, "config.json"), "w") as fh:
         json.dump(vars(cfg), fh, indent=2, default=str)
     np.savez(os.path.join(outdir, "final.npz"), f=sim.f)

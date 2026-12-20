@@ -35,23 +35,6 @@ def BCs_no_slip(f, f_post, mask, solid=None):
     return g                                                # post-boundary state
 
 
-def BCs_no_slip_exact_mass(f, f_post, mask, solid=None):
-    """Half-way bounce-back with exact global-mass bookkeeping: the fluid update is
-    identical to BCs_no_slip, and the hook's net mass change is subtracted from the
-    solid nodes' rest populations. This keeps the *global* mass sum exact, but it is
-    bookkeeping — the compensating amount is parked in solid rest populations that
-    the fluid never reads (rest populations do not stream, solid nodes are not
-    collided, and hooks only write fluid nodes) — not a direct conservation of the
-    fluid mass itself."""
-    mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
-    g = BCs_no_slip(f, f_post, mask, solid)                 # the usual half-way bounce-back on the fluid nodes
-    delta = float(g.sum() - f.sum())                        # net mass the hook injected into the fluid
-    n = int(mask.sum())                                     # number of solid nodes in the mask
-    if n:                                                   # guard: an empty mask injects nothing
-        g[0, mask] -= delta / n                            # park the opposite amount in the solid rest populations
-    return g                                                # post-boundary state, global mass unchanged
-
-
 def BCs_free_slip(f, f_post, mask, solid=None):
     """Half-way specular reflection on fluid nodes next to an axis-aligned wall:
     the normal velocity component reverses, the tangential component is preserved."""
