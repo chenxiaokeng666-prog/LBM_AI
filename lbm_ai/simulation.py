@@ -4,7 +4,7 @@ from typing import Callable
 import numpy as np
 
 from .core import collision_operator_BGK, equilibrium, macroscopic_observables, streaming_operator
-from .boundaries import BCs_no_slip
+from .boundaries import BCs_no_slip_exact_mass
 from .lattices import D2Q9
 
 
@@ -43,10 +43,10 @@ class Simulation:
             raise ValueError(f"collide must be callable, got {collide!r}")
         self.collide = collide                                   # contract: collide(f, tau, force=None, lattice=D2Q9) -> f_post
         self.wall = np.zeros((ny, nx), dtype=bool)
-        # list of (mask, bc) pairs applied in order after streaming; default no-slip on the wall mask;
+        # list of (mask, bc) pairs applied in order after streaming; default exact-mass no-slip on the wall mask;
         # each hook receives its own mask and the union solid mask: bc(f, f_post, mask, solid) -> g
         self.boundaries: list[tuple[np.ndarray, Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray], np.ndarray]]] = [
-            (self.wall, BCs_no_slip)
+            (self.wall, BCs_no_slip_exact_mass)
         ]
         self.f = equilibrium(self.rho, np.zeros((D, ny, nx)), lattice=self.lattice)  # f starts at rest
 
