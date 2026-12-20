@@ -4,22 +4,25 @@ import numpy as np
 import pytest
 
 from lbm_ai.cases import CASES
-from lbm_ai.core import macroscopic_observables
 from lbm_ai.runner import run_case
+
+SMOKE_EXTRA = {"cylinder_wake": {"radius": 2.0}}  # per-case overrides: the tiny smoke grid cannot hold the default cylinder
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_case_smoke_run(name, tmp_path):
     """Each registered case runs a tiny configuration: history is recorded, the final
-    state is finite, and mass is conserved."""
+    state is finite, and fluid-only mass is conserved."""
     case = CASES[name]
-    cfg = case.Config(nx=16, ny=16, steps=20, log_every=10, outdir=str(tmp_path / name))
-    sim = case.build(cfg)
-    mass0 = float(macroscopic_observables(sim.f)[0].sum())
+    cfg = case.Config(nx=16, ny=16, steps=20, log_every=10, outdir=str(tmp_path / name),
+                      **SMOKE_EXTRA.get(name, {}))  # cylinder_wake gets a radius that fits the tiny grid
     sim, history, snapshots = run_case(case, cfg)
     assert history  # non-empty: step 0 is always logged
     assert not np.isnan(sim.f).any()
-    mass1 = float(macroscopic_observables(sim.f)[0].sum())
+    # Fluid-only mass is the conserved bookkeeping quantity, the same the diagnostics
+    # report: solid nodes carry non-physical parked populations, excluded by design
+    # (D2). Global mass is asserted nowhere.
+    mass0, mass1 = history[0]["mass"], history[-1]["mass"]  # fluid-only mass at step 0 and the final step
     if not getattr(case, "OPEN_BOUNDARY", False):  # open-boundary cases exchange mass with the reservoir
         assert abs(mass1 - mass0) < 1e-9 * mass0
 
@@ -31,18 +34,17 @@ def test_case_smoke_run(name, tmp_path):
                                             ("velocity", "zero_gradient")])
 def test_poiseuille_modes(driver, outflow, tmp_path):
     """Every poiseuille driver/outlet combination runs; only the closed force-driven
-    channel (periodic in x, no edge BCs) conserves mass."""
+    channel (periodic in x, no edge BCs) conserves fluid-only mass."""
     case = CASES["poiseuille"]
     cfg = case.Config(nx=16, ny=16, steps=20, log_every=10,
                       driver=driver, outflow=outflow,
                       outdir=str(tmp_path / f"poiseuille_{driver}_{outflow}"))
-    sim = case.build(cfg)
-    mass0 = float(macroscopic_observables(sim.f)[0].sum())
     sim, history, snapshots = run_case(case, cfg)
     assert history  # non-empty: step 0 is always logged
     assert not np.isnan(sim.f).any()
     if driver == "force":  # pressure and velocity drivers exchange mass with the reservoir
-        mass1 = float(macroscopic_observables(sim.f)[0].sum())
+        # fluid-only mass (the diagnostics' conserved quantity) at step 0 and the final step
+        mass0, mass1 = history[0]["mass"], history[-1]["mass"]
         assert abs(mass1 - mass0) < 1e-9 * mass0
 
 

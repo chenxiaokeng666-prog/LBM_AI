@@ -5,8 +5,7 @@ import numpy as np
 import pytest
 
 from lbm_ai.boundaries import (BCs_check_mask, BCs_free_slip, BCs_no_slip,
-                               BCs_no_slip_exact_mass, BCs_periodic, BCs_pressure_zou_he,
-                               BCs_velocity_zou_he)
+                               BCs_periodic, BCs_pressure_zou_he, BCs_velocity_zou_he)
 from lbm_ai.core import macroscopic_observables
 from lbm_ai.simulation import Simulation
 
@@ -24,8 +23,8 @@ def test_no_slip_half_way_bounce_back():
     """Half-way bounce-back: wall-facing populations at boundary fluid nodes are
     refilled from the same node's post-collision outgoing populations (no
     tangential shift); everything streamed from a fluid node is untouched.
-    Neighbour detection is non-periodic: a diagonal lookup whose source lies
-    outside the domain finds no solid, so the corner diagonal slots stay untouched."""
+    Neighbour detection is wrap-aware: a fluid node whose diagonal source sits
+    on a solid node through the periodic wrap receives the bounced population."""
     rng = np.random.default_rng(1)
     f = rng.normal(size=(9, 8, 8)) + 5.0       # streamed state (garbage where it came from solids)
     f_post = rng.normal(size=(9, 8, 8)) + 5.0  # post-collision, pre-streaming state
@@ -34,22 +33,19 @@ def test_no_slip_half_way_bounce_back():
     mask[-1, :] = True                         # no-slip top wall row
     g = BCs_no_slip(f, f_post, mask)
     # populations sent toward the bottom wall return to the same node, opposite direction
-    assert np.allclose(g[2, 1, :], f_post[4, 1, :])        # f_2 at row 1 <- f_4 sent down by row 1 (full row)
-    assert np.allclose(g[5, 1, 1:], f_post[7, 1, 1:])      # f_5 at row 1 <- f_7 sent down-left (interior columns)
-    assert np.allclose(g[6, 1, :-1], f_post[8, 1, :-1])    # f_6 at row 1 <- f_8 sent down-right (interior columns)
+    assert np.allclose(g[2, 1, :], f_post[4, 1, :])  # f_2 at row 1 <- f_4 sent down by row 1
+    assert np.allclose(g[5, 1, :], f_post[7, 1, :])  # f_5 at row 1 <- f_7 sent down-left by row 1
+    assert np.allclose(g[6, 1, :], f_post[8, 1, :])  # f_6 at row 1 <- f_8 sent down-right by row 1
     # mirrored relations at the top boundary fluid row
-    assert np.allclose(g[4, -2, :], f_post[2, -2, :])      # f_4 at row ny-2 <- f_2 sent up by row ny-2 (full row)
-    assert np.allclose(g[7, -2, :-1], f_post[5, -2, :-1])  # f_7 at row ny-2 <- f_5 sent up-right (interior columns)
-    assert np.allclose(g[8, -2, 1:], f_post[6, -2, 1:])    # f_8 at row ny-2 <- f_6 sent up-left (interior columns)
-    # corner diagonal slots keep their streamed values: the source lies outside the domain
-    assert g[5, 1, 0] == f[5, 1, 0] and g[6, 1, -1] == f[6, 1, -1]
-    assert g[7, -2, -1] == f[7, -2, -1] and g[8, -2, 0] == f[8, -2, 0]
+    assert np.allclose(g[4, -2, :], f_post[2, -2, :])  # f_4 at row ny-2 <- f_2 sent up by row ny-2
+    assert np.allclose(g[7, -2, :], f_post[5, -2, :])  # f_7 at row ny-2 <- f_5 sent up-right
+    assert np.allclose(g[8, -2, :], f_post[6, -2, :])  # f_8 at row ny-2 <- f_6 sent up-left
     # solid nodes and interior fluid nodes are unchanged
     assert np.array_equal(g[:, mask], f[:, mask])
     assert np.array_equal(g[:, 2:-2, :], f[:, 2:-2, :])
     # only the wall-facing populations at the boundary fluid nodes differ from f
     changed = (g != f) & ~mask[None, :, :]
-    assert changed.sum() == 6 * 8 - 4  # full cardinal rows plus interior diagonal columns; corners untouched
+    assert changed.sum() == 6 * 8  # exactly f_2/f_5/f_6 at row 1 and f_4/f_7/f_8 at row ny-2
 
 
 def test_free_slip_half_way_specular_reflection():
@@ -145,25 +141,56 @@ def test_zou_he_pressure_prescribes_rho_and_zero_tangential_velocity(side):
 
 
 def test_overlapping_no_slip_masks_conserve_mass():
-    """Two overlapping no-slip masks — a bottom wall row and a disk intersecting it — each with
-    its own exact-mass no-slip entry in sim.boundaries. Each hook must write only to nodes that are
-    fluid in the union of all masks: with own-mask targets each hook writes into the other's solid
-    nodes; with union-solid targets no hook writes into any solid node. Exact-mass bookkeeping
-    keeps the global mass sum exact, so the conservation assertion holds."""
+    """Two overlapping no-slip masks — an interior bar segment and a disk intersecting it —
+    each with its own BCs_no_slip entry in sim.boundaries, both kept clear of the domain edges
+    so BCs_periodic's solid-edge refill exception cannot apply. The union-solid write contract
+    is asserted directly: after each hook, every solid node's populations still equal its
+    post-streaming values, so a hook writing into the other mask's solids fails the test.
+    Fluid-only mass conservation is the secondary check."""
+    def union_isolated(bc):
+        """Wrap a wall hook: fail unless it left every union-solid node unchanged."""
+        def wrapped(f, f_post, mask, solid=None):
+            g = bc(f, f_post, mask, solid)             # the wrapped hook's post-boundary state
+            assert np.array_equal(g[:, solid], f[:, solid])  # solid nodes keep their pre-hook (post-streaming) values
+            return g                                  # pass the hook's output through unchanged
+        return wrapped                                 # closure capturing the wrapped hook
     nx, ny = 24, 16                                   # small grid keeps the run cheap
     sim = Simulation(nx, ny, 0.8, rho=1.0)            # moderate viscosity for a stable run
-    mask_bottom = np.zeros((ny, nx), dtype=bool)      # bottom wall row mask
-    mask_bottom[0, :] = True                          # the whole bottom row is solid
+    mask_bar = np.zeros((ny, nx), dtype=bool)         # interior horizontal bar mask
+    mask_bar[ny // 2, 4:-4] = True                    # bar segment clear of every domain edge
     x = np.arange(nx)[None, :]                        # (1, nx) column indices
     y = np.arange(ny)[:, None]                        # (ny, 1) row indices
-    cx, cy, radius = nx // 3, 2, 3.0                  # off-center disk: breaks x-mirror symmetry
-    mask_disk = (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2  # disk dips into the bottom wall row
+    cx, cy, radius = nx // 3, ny // 2, 3.0            # disk centred on the bar: breaks x-mirror symmetry
+    mask_disk = (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2  # disk dips into the bar segment
     sim.boundaries = [(np.zeros((ny, nx), dtype=bool), BCs_periodic)]  # periodic hook first: its refill reproduces the old wrapped streaming
-    sim.boundaries += [(mask_bottom, BCs_no_slip_exact_mass), (mask_disk, BCs_no_slip_exact_mass)]  # one exact-mass hook per mask, overwriting the refill at their targets
+    sim.boundaries += [(mask_bar, union_isolated(BCs_no_slip)), (mask_disk, union_isolated(BCs_no_slip))]  # one isolation-checked no-slip hook per mask
     u = np.zeros((2, ny, nx))                         # initial velocity field, shape (2, ny, nx)
     u[0] = 0.05                                       # small uniform stream in x
     sim.initialize(1.0, u)                            # uniform density with a small velocity
-    mass0 = float(macroscopic_observables(sim.f)[0].sum())  # global mass, solid nodes included
+    mass0 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass: solid parked values excluded by design
+    sim.run(300)                                      # long run: every step re-checks the write isolation
+    mass1 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass after the run
+    assert abs(mass1 - mass0) <= 1e-12 * mass0        # fluid-only mass conserved to machine precision
+
+
+def test_mixed_walls_with_periodic_x_conserve_mass():
+    """Regression: a periodic-x domain with a no-slip bottom wall and a separate
+    free-slip top wall, plain hooks plus the periodic hook entry (all-False mask).
+    The corner fluid nodes where a wall meets the periodic wrap must see the solid
+    through the wrap and reflect, and no hook may write into the other hook's solid
+    row; fluid-only mass is conserved only when both contracts hold."""
+    nx, ny = 24, 16                                   # small grid keeps the run cheap
+    sim = Simulation(nx, ny, 0.8, rho=1.0)            # moderate viscosity for a stable run
+    mask_bottom = np.zeros((ny, nx), dtype=bool)      # no-slip bottom wall mask
+    mask_bottom[0, :] = True                          # the whole bottom row is solid
+    mask_top = np.zeros((ny, nx), dtype=bool)        # free-slip top wall mask, separate entry
+    mask_top[-1, :] = True                            # the whole top row is solid
+    sim.boundaries = [(np.zeros((ny, nx), dtype=bool), BCs_periodic)]  # periodic hook first: its refill reproduces the old wrapped streaming
+    sim.boundaries += [(mask_bottom, BCs_no_slip), (mask_top, BCs_free_slip)]  # plain wall hooks after the refill, overwriting their targets
+    u = np.zeros((2, ny, nx))                         # initial velocity field, shape (2, ny, nx)
+    u[0] = 0.05                                       # small uniform stream in x
+    sim.initialize(1.0, u)                            # uniform density with a small velocity
+    mass0 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass: solid parked values excluded by design
     sim.run(300)                                      # long run so any mass drift accumulates
-    mass1 = float(macroscopic_observables(sim.f)[0].sum())  # global mass after the run
-    assert abs(mass1 - mass0) <= 1e-12 * mass0        # global mass conserved to machine precision
+    mass1 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass after the run
+    assert abs(mass1 - mass0) <= 1e-12 * mass0        # fluid-only mass conserved to machine precision

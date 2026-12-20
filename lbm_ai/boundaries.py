@@ -20,19 +20,6 @@ def BCs_check_mask(f, mask):
     return mask                                             # validated boolean mask
 
 
-def _shift(mask, dy, dx):
-    """Non-periodic neighbour lookup: out[y, x] = mask[y - dy, x - dx], with False wherever
-    the source index falls outside the domain. This is np.roll without the wrap-around."""
-    out = np.zeros_like(mask)                               # False everywhere: out-of-domain sources default to False
-    ny, nx = mask.shape                                     # spatial shape of the mask
-    y_dst = slice(max(0, dy), min(ny, ny + dy))             # destination rows whose source row y - dy exists
-    x_dst = slice(max(0, dx), min(nx, nx + dx))             # destination columns whose source column x - dx exists
-    y_src = slice(y_dst.start - dy, y_dst.stop - dy)        # source rows = destination rows - dy
-    x_src = slice(x_dst.start - dx, x_dst.stop - dx)        # source columns = destination columns - dx
-    out[y_dst, x_dst] = mask[y_src, x_src]                  # copy the valid overlap; the rest stays False
-    return out                                              # boolean (ny, nx) shifted mask without wrap-around
-
-
 def BCs_no_slip(f, f_post, mask, solid=None):
     """Half-way bounce-back: a population leaving a fluid node toward the wall
     returns to the same node with opposite direction one step later, so the
@@ -42,7 +29,7 @@ def BCs_no_slip(f, f_post, mask, solid=None):
         solid = mask                                        # the union of a single mask is the mask itself
     g = f.copy()                                            # start from the streamed state, overwrite in place
     for i in range(1, 9):                                   # all eight moving directions (rest is untouched)
-        nb = _shift(mask, -c[i, 1], -c[i, 0])               # True where the node x + c_i is solid (no wrap-around)
+        nb = np.roll(mask, shift=(-c[i, 1], -c[i, 0]), axis=(0, 1))  # True where the node x + c_i is solid (wrap-aware)
         target = nb & ~solid                                # union-fluid nodes facing a wall in direction i
         g[opp[i], target] = f_post[i, target]               # population sent toward the wall comes back opposite
     return g                                                # post-boundary state
@@ -73,8 +60,8 @@ def BCs_free_slip(f, f_post, mask, solid=None):
         solid = mask                                        # the union of a single mask is the mask itself
     g = f.copy()                                            # start from the streamed state, overwrite in place
     if np.all(mask == mask[:, :1]):                         # mask constant along x -> y-normal (top/bottom) walls
-        below = _shift(mask, 1, 0) & ~solid                 # union-fluid nodes with a solid node at y - 1
-        above = _shift(mask, -1, 0) & ~solid                # union-fluid nodes with a solid node at y + 1
+        below = np.roll(mask, 1, axis=0) & ~solid           # union-fluid nodes with a solid node at y - 1 (wrap-aware)
+        above = np.roll(mask, -1, axis=0) & ~solid          # union-fluid nodes with a solid node at y + 1 (wrap-aware)
         g[2, below] = f_post[4, below]                      # (0,-1) <- (0,+1) sent down: same node, normal reverses
         g[5, below] = np.roll(f_post[8], 1, axis=1)[below]  # (1,-1) <- (1,+1) from x - 1: tangential drift preserved
         g[6, below] = np.roll(f_post[7], -1, axis=1)[below] # (-1,-1) <- (-1,+1) from x + 1: tangential drift preserved
@@ -82,8 +69,8 @@ def BCs_free_slip(f, f_post, mask, solid=None):
         g[7, above] = np.roll(f_post[6], -1, axis=1)[above]  # (-1,+1) <- (-1,-1) from x + 1: tangential drift preserved
         g[8, above] = np.roll(f_post[5], 1, axis=1)[above]  # (1,+1) <- (1,-1) from x - 1: tangential drift preserved
     elif np.all(mask == mask[:1, :]):                        # mask constant along y -> x-normal (left/right) walls
-        left = _shift(mask, 0, 1) & ~solid                  # union-fluid nodes with a solid node at x - 1
-        right = _shift(mask, 0, -1) & ~solid                # union-fluid nodes with a solid node at x + 1
+        left = np.roll(mask, 1, axis=1) & ~solid           # union-fluid nodes with a solid node at x - 1 (wrap-aware)
+        right = np.roll(mask, -1, axis=1) & ~solid         # union-fluid nodes with a solid node at x + 1 (wrap-aware)
         g[1, left] = f_post[3, left]                         # (1,0) <- (-1,0) sent toward a left wall: same node
         g[5, left] = np.roll(f_post[6], 1, axis=0)[left]     # (1,+1) <- (-1,+1) from y - 1: tangential drift preserved
         g[8, left] = np.roll(f_post[7], -1, axis=0)[left]    # (1,-1) <- (-1,-1) from y + 1: tangential drift preserved
@@ -104,11 +91,13 @@ def BCs_periodic(f, f_post, mask, solid=None):
     receives the value the old wrapped streaming would have delivered: the fully wrapped
     f_post (np.roll reads are fine here; the wrap danger was in writes and mask lookups).
     Refills cover fluid and solid nodes alike: plain shift drops populations leaving the
-    domain, and refilling solid from-outside slots too is what keeps total mass conserved
-    and the whole state bitwise identical to wrapped streaming. This amends the union-solid
-    write contract for this hook only; every other scheme still writes only to union-fluid
-    nodes. One hook serves both fully periodic domains and 'periodic in x, walls in y'
-    domains with no configuration."""
+    domain, and refilling solid from-outside slots too is what keeps solid contents and
+    total mass bitwise identical to the old np.roll streaming. Refilling solid edge
+    nodes is a deliberate exception to the union write rule, kept for that bitwise
+    identity; the parked solid values are non-physical and invisible to the fluid-only
+    mass that the diagnostics and the tests assert. Every other scheme still writes only
+    to union-fluid nodes. One hook serves both fully periodic domains and 'periodic in
+    x, walls in y' domains with no configuration."""
     mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
     if mask.any():                                          # this hook owns no solids
         raise ValueError("BCs_periodic mask must be all-False (it owns no solids)")  # reject solid-owning masks

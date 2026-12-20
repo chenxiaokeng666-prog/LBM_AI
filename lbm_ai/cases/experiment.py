@@ -37,19 +37,6 @@ def initial_velocity(nx, ny, u0, seed_amplitude):
     return u
 
 
-def exact_mass(bc):
-    """Wrap a wall bc so its net mass change is subtracted from the solid nodes' rest
-    populations, keeping global mass exact; the fluid update is identical to the wrapped bc."""
-    def wrapped(f, f_post, mask, solid=None):
-        g = bc(f, f_post, mask, solid)              # fluid update identical to the wrapped hook
-        delta = float(g.sum() - f.sum())            # net mass the hook injected
-        n = int(mask.sum())                         # solid nodes to park the compensation in
-        if n:                                       # guard: an empty mask injects nothing
-            g[0, mask] -= delta / n                 # park the opposite amount in the solid rest populations
-        return g                                    # post-boundary state, global mass unchanged
-    return wrapped                                  # closure capturing the wrapped hook
-
-
 def build(cfg):
     """Build the closed box with a no-slip bottom wall and a free-slip top
     wall, initialized with the seeded uniform stream."""
@@ -58,7 +45,7 @@ def build(cfg):
     mask_bottom[0, :] = True    # bottom wall row -> no-slip
     mask_top = np.zeros((cfg.ny, cfg.nx), dtype=bool)
     mask_top[-1, :] = True      # top wall row -> free-slip
-    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (mask_bottom, exact_mass(BCs_no_slip)), (mask_top, exact_mass(BCs_free_slip))]  # periodic hook first: its refill reproduces the old wrapped streaming, then the exact-mass walls overwrite their targets
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (mask_bottom, BCs_no_slip), (mask_top, BCs_free_slip)]  # periodic hook first: its refill reproduces the old wrapped streaming, then the wall hooks overwrite their targets
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0, cfg.seed_amplitude))
     return sim
 

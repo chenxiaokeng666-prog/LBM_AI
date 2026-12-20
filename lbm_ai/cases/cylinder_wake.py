@@ -36,12 +36,13 @@ class Config(CaseConfig):
     snapshot_every: int = 100
     outdir: str = "outputs/cylinder_wake"
 
-
-def _effective_radius(cfg):
-    """Cylinder radius clamped so the disk fits inside the grid: on small grids the
-    center-to-edge distances bound how large the obstacle can be."""
-    cx, cy = cfg.nx // 4, cfg.ny // 2              # same cylinder center as build and probe
-    return min(cfg.radius, cx, cy, cfg.nx - 1 - cx, cfg.ny - 1 - cy)  # clamp to the center-to-edge distances
+    def __post_init__(self):
+        super().__post_init__()                       # base run-control validation first
+        cx, cy = self.nx // 4, self.ny // 2           # same cylinder center as build and probe
+        reach = min(cx, cy, self.nx - 1 - cx, self.ny - 1 - cy)  # centre-to-edge distances bounding the disk
+        if self.radius > reach + 1:                   # the staircase disk occupies nodes up to ceil(radius)-1 from the centre
+            raise ValueError(f"radius = {self.radius} does not fit inside the grid: "
+                             f"at most {reach + 1} at this centre; reduce radius or enlarge the grid")
 
 
 def build(cfg):
@@ -54,8 +55,7 @@ def build(cfg):
     x = np.arange(cfg.nx)[None, :]                 # (1, nx) column indices
     y = np.arange(cfg.ny)[:, None]                 # (ny, 1) row indices
     cx, cy = cfg.nx // 4, cfg.ny // 2              # cylinder center: a quarter into the domain, mid-height
-    radius = _effective_radius(cfg)                # radius clamped to fit inside the grid
-    cylinder = (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2  # boolean disk mask (staircase)
+    cylinder = (x - cx) ** 2 + (y - cy) ** 2 < cfg.radius ** 2  # boolean disk mask (staircase)
     mask_in = np.zeros((cfg.ny, cfg.nx), dtype=bool)  # one-node solid strip on the left edge
     mask_in[:, 0] = True                           # flush with column 0
     mask_out = np.zeros((cfg.ny, cfg.nx), dtype=bool)  # one-node solid strip on the right edge
@@ -76,8 +76,7 @@ def build(cfg):
 def probe(cfg):
     """Probe node downstream of the cylinder: (cx + 4R, mid-height), clamped inside the domain."""
     cx, cy = cfg.nx // 4, cfg.ny // 2              # same cylinder center as build
-    radius = _effective_radius(cfg)                # same clamped radius as build
-    return cy, min(cx + int(4 * radius), cfg.nx - 2)  # (row, column) of the probe, clamped to the fluid
+    return cy, min(cx + int(4 * cfg.radius), cfg.nx - 2)  # (row, column) of the probe, clamped to the fluid
 
 
 def diagnostics(sim):
@@ -99,7 +98,7 @@ def finalize(sim, history, snapshots, cfg, outdir):
     """Estimate Re and the Strouhal number from the probe trace and save field PNGs."""
     from .. import plotting
 
-    D = 2.0 * _effective_radius(cfg)                       # cylinder diameter in lattice units (clamped radius)
+    D = 2.0 * cfg.radius                                   # cylinder diameter in lattice units
     U, Re, f, St = shedding_estimates(history, cfg.log_every, D, sim.nu)  # shared wake estimates
     St_corr = 0.212 * (1.0 - 21.2 / Re) if Re > 21.2 else 0.0  # empirical correlation for a circular cylinder
     print(f"outflow = {cfg.outflow}: Re = U*D/nu = {Re:.1f} (U = {U:.6f}, D = {D:.0f}, nu = {sim.nu:.4f}); "

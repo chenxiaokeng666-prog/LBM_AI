@@ -18,12 +18,13 @@ def make_channel(nx, ny, tau, f_x, rho=1.0):
 
 
 def test_mass_conservation():
-    """Total mass is conserved to machine precision over many steps."""
+    """Fluid-only mass is conserved to machine precision over many steps: solid nodes
+    hold non-physical parked populations, excluded from the quantity by design (D2)."""
     sim = make_channel(32, 16, 0.8, 1e-5)  # default rho=1.0 channel; one run suffices
-    mass0 = macroscopic_observables(sim.f)[0].sum()
+    mass0 = macroscopic_observables(sim.f)[0][~sim.solid].sum()  # fluid-only mass: solid parked values excluded
     sim.run(500)
-    mass1 = macroscopic_observables(sim.f)[0].sum()
-    assert abs(mass1 - mass0) <= 1e-12 * mass0
+    mass1 = macroscopic_observables(sim.f)[0][~sim.solid].sum()  # fluid-only mass after the run
+    assert abs(mass1 - mass0) <= 1e-12 * mass0  # fluid-only mass conserved to machine precision
 
 
 def test_equilibrium_observables_round_trip():
