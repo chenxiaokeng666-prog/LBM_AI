@@ -241,3 +241,38 @@ def test_outflow_allows_valid_nx3_grid():
     g_right = BCs_outflow_zero_gradient(f, f_post, right_mask)
     assert g_left.shape == f.shape
     assert g_right.shape == f.shape
+
+
+def test_convective_outflow_reset_reproduces_fresh_run():
+    """Calling bc.reset() clears previous-step slices so re-running matches a fresh hook."""
+    from lbm_ai.boundaries import BCs_no_slip, BCs_outflow_convective, BCs_velocity_zou_he
+    from lbm_ai.simulation import Simulation
+
+    nx, ny, tau = 16, 10, 0.8
+    walls = np.zeros((ny, nx), dtype=bool)
+    walls[0, :] = True
+    walls[-1, :] = True
+    inlet = np.zeros((ny, nx), dtype=bool)
+    inlet[:, 0] = True
+    outlet = np.zeros((ny, nx), dtype=bool)
+    outlet[:, -1] = True
+
+    def run_with(bc_out):
+        sim = Simulation(nx, ny, tau)
+        sim.boundaries = [
+            (walls, BCs_no_slip),
+            (inlet, BCs_velocity_zou_he((0.05, 0.0))),
+            (outlet, bc_out),
+        ]
+        sim.initialize(1.0, np.zeros((2, ny, nx)))
+        for _ in range(5):
+            sim.step()
+        return sim.f.copy()
+
+    reused = BCs_outflow_convective()
+    first = run_with(reused)
+    reused.reset()
+    fresh = run_with(BCs_outflow_convective())
+    second = run_with(reused)
+    np.testing.assert_array_equal(first, fresh)
+    np.testing.assert_array_equal(second, fresh)
