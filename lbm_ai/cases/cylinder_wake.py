@@ -1,7 +1,7 @@
 """Case: Kármán vortex street behind a cylinder in an open channel: Zou-He uniform
 velocity inlet on the left, selectable convective/zero-gradient outflow on the
 right, free-slip top/bottom walls, circular no-slip obstacle. Staircase cylinder;
-Re ~ 60 is above the shedding onset (~47)."""
+Re ~ 240 is above the shedding onset (~47)."""
 
 import os
 from dataclasses import dataclass
@@ -25,14 +25,14 @@ OUTFLOWS = {"convective": lambda cfg: BCs_outflow_convective(),  # scheme name -
 class Config(CaseConfig):
     nx: int = 400
     ny: int = 128
-    tau: float = 0.55              # nu = 0.0333; Re = u*D/nu ~ 60 with u = 0.1, D = 20
+    tau: float = 0.55              # nu = 0.0167; Re = u*D/nu ~ 240 with u = 0.1, D = 40
     rho: float = 1.0
     u_in: float = 0.1             # uniform inlet velocity (Ma ~ 0.17, low-Mach)
-    radius: float = 20.0         # cylinder radius; D = 20
+    radius: float = 20.0         # cylinder radius; D = 40
     seed: float = 0.01           # symmetry-breaking u_y seed amplitude, fraction of u_in
     outflow: str = "convective"  # outlet scheme: "convective" (default, adaptive U_c) or "zero_gradient"
     steps: int = 14000
-    log_every: int = 100           # samples the probe ~28x per shedding period (T ~ 1400 steps)
+    log_every: int = 100           # samples the probe ~14x per shedding period (T ~ 1400 steps)
     snapshot_every: int = 100
     outdir: str = "outputs/cylinder_wake"
 
@@ -40,9 +40,9 @@ class Config(CaseConfig):
         super().__post_init__()                       # base run-control validation first
         cx, cy = self.nx // 4, self.ny // 2           # same cylinder center as build and probe
         reach = min(cx, cy, self.nx - 1 - cx, self.ny - 1 - cy)  # centre-to-edge distances bounding the disk
-        if self.radius > reach + 1:                   # the staircase disk occupies nodes up to ceil(radius)-1 from the centre
+        if self.radius > reach:                       # the staircase disk occupies nodes up to ceil(radius)-1 from the centre, which must stay strictly inside the grid
             raise ValueError(f"radius = {self.radius} does not fit inside the grid: "
-                             f"at most {reach + 1} at this centre; reduce radius or enlarge the grid")
+                             f"at most {reach} at this centre; reduce radius or enlarge the grid")
 
 
 def build(cfg):

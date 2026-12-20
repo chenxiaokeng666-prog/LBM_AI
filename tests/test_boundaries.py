@@ -140,7 +140,7 @@ def test_zou_he_pressure_prescribes_rho_and_zero_tangential_velocity(side):
     assert np.max(np.abs(u[1, :, col])) < 1e-12  # zero tangential velocity, exactly
 
 
-def test_overlapping_no_slip_masks_conserve_mass():
+def test_overlapping_no_slip_masks_union_isolation():
     """Two overlapping no-slip masks — an interior bar segment and a disk intersecting it —
     each with its own BCs_no_slip entry in sim.boundaries, both kept clear of the domain edges
     so BCs_periodic's solid-edge refill exception cannot apply. The union-solid write contract
