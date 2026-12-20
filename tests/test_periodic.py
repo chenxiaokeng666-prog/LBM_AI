@@ -69,3 +69,44 @@ def test_edge_coverage_validation_raises():
     sim2.wall[1, 0] = True                                  # left column only partially solid (one node)
     with pytest.raises(ValueError, match="left column"):    # the partially solid edge is named
         sim2.step()                                         # first step triggers the lazy validation
+
+
+def test_vorticity_and_okubo_weiss_bounded_no_wall_wrap():
+    from lbm_ai.cases.fields import (
+        okubo_weiss,
+        okubo_weiss_bounded,
+        vorticity,
+        vorticity_bounded,
+    )
+
+    ny, nx = 8, 12
+    y = np.arange(ny, dtype=float)[:, None]
+    u = np.zeros((2, ny, nx))
+    # Linear Couette-like shear u_x = 0.01 * y, u_y = 0 -> exact omega = -0.01 everywhere.
+    u[0] = 0.01 * y
+
+    omega_b = vorticity_bounded(u)
+    assert np.allclose(omega_b, -0.01)
+    # Periodic vorticity wraps across y=0 and y=-1 and gives the wrong sign at walls.
+    omega_p = vorticity(u)
+    assert omega_p[0, 0] > 0
+    assert np.allclose(omega_b[1:-1, :], omega_p[1:-1, :])
+
+    ow_b = okubo_weiss_bounded(u)
+    ow_p = okubo_weiss(u)
+    # Pure simple shear has s_s^2 - omega^2 = 0 everywhere, including at walls.
+    assert np.allclose(ow_b, 0.0)
+    assert np.allclose(ow_b[1:-1, :], ow_p[1:-1, :])
+
+
+def test_experiment_uses_bounded_operators():
+    from lbm_ai.cases import experiment
+
+    cfg = experiment.Config(nx=16, ny=16, steps=2, log_every=1, snapshot_every=2)
+    sim = experiment.build(cfg)
+    sim.step()
+    snap = experiment.snapshot(sim)
+    diag = experiment.diagnostics(sim)
+    assert np.all(np.isfinite(snap["vorticity"]))
+    assert np.all(np.isfinite(snap["okubo_weiss"]))
+    assert np.isfinite(diag["enstrophy"])

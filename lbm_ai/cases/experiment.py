@@ -11,7 +11,7 @@ from ..core import equilibrium, macroscopic_observables  # f_eq and rho, u from 
 from ..boundaries import BCs_no_slip, BCs_free_slip, BCs_periodic  # wall and periodic boundary conditions
 from ..simulation import Simulation  # sim object built in build()
 from .base import CaseConfig  # shared run-control fields
-from .fields import okubo_weiss, periodic_diagnostics as diagnostics, vorticity  # shared periodic-field physics
+from .fields import bounded_diagnostics as diagnostics, okubo_weiss_bounded, vorticity_bounded  # wall-bounded field physics
 
 
 @dataclass
@@ -55,14 +55,14 @@ def snapshot(sim):
     non-equilibrium fields, captured by the runner at step 0, every
     cfg.snapshot_every steps, and the final step."""
     rho, u = macroscopic_observables(sim.f)
-    omega = vorticity(u)
+    omega = vorticity_bounded(u)
     speed = np.hypot(u[0], u[1])
     f_eq = equilibrium(rho, u)
     noneq = np.sqrt(np.sum((sim.f - f_eq) ** 2, axis=0))  # ||f - f_eq||_2 over 9 populations
     return {
         "velocity": u,
         "vorticity": omega,
-        "okubo_weiss": okubo_weiss(u),          # W = s^2 - omega^2
+        "okubo_weiss": okubo_weiss_bounded(u),          # W = s^2 - omega^2
         "speed": speed,
         "enstrophy_density": 0.5 * omega ** 2,  # local enstrophy per cell
         "non_equilibrium": noneq,
