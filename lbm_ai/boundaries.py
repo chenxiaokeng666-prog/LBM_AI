@@ -113,6 +113,8 @@ def _edge_strip(f, mask, what):
     column nx-1 (BC on column nx-2). Shared by the Zou-He and outflow schemes;
     `what` names the family in the error messages."""
     mask = BCs_check_mask(f, mask)                          # validate the solid mask against f
+    if mask.shape[1] < 2:                                   # need at least one solid strip and one adjacent fluid column
+        raise ValueError(f"{what} grid width nx={mask.shape[1]} is too narrow (need at least 2)")
     if not np.all(mask == mask[:1, :]):                     # mask must be constant along y (x-normal boundary)
         raise ValueError(f"{what} mask must be constant along y (x-normal boundary only)")  # reject y-varying masks
     left = bool(mask[:, 0].all())                            # True if the whole left edge column is solid
@@ -211,6 +213,21 @@ def _outflow_unknowns(left):
     return (1, 5, 8) if left else (3, 6, 7)                # incoming directions per side
 
 
+def _outflow_interior_col(left, bc_col, nx, mask, solid, fluid):
+    """Locate and validate the interior fluid column read by an outflow BC."""
+    interior_col = 2 if left else nx - 3                    # interior column the outflow reads (2 or nx-3)
+    if not (0 <= interior_col < nx) or interior_col == bc_col:
+        raise ValueError(
+            f"Outflow grid width nx={nx} is too narrow: interior column {interior_col} "
+            f"is out of bounds or coincides with boundary column {bc_col}"
+        )
+    if mask[:, interior_col].any() or (fluid.any() and solid[fluid, interior_col].all()):
+        raise ValueError(
+            f"Outflow interior column {interior_col} is solid; need a distinct fluid interior column (nx={nx})"
+        )
+    return interior_col
+
+
 def BCs_outflow_zero_gradient(f, f_post, mask, solid=None):
     """Zero-gradient (first-order copy-from-neighbour) open outflow: each unknown
     population at the BC column is copied from the same population at the interior
@@ -221,7 +238,7 @@ def BCs_outflow_zero_gradient(f, f_post, mask, solid=None):
     if solid is None:                                       # direct call without the union: fall back to the own mask
         solid = mask                                        # the union of a single mask is the mask itself
     fluid = ~solid[:, bc_col]                               # rows of the BC column that are fluid in the union
-    interior_col = 2 if left else f.shape[2] - 3            # interior column the outflow reads (2 or nx-3)
+    interior_col = _outflow_interior_col(left, bc_col, f.shape[2], mask, solid, fluid)
     g = f.copy()                                            # start from the streamed state, overwrite in place
     for i in _outflow_unknowns(left):                      # only the populations streamed in from the strip
         g[i, fluid, bc_col] = f[i, fluid, interior_col]     # zero normal gradient on union-fluid rows only
@@ -251,7 +268,7 @@ def BCs_outflow_convective(U_c=None):
         if solid is None:                                   # direct call without the union: fall back to the own mask
             solid = mask                                    # the union of a single mask is the mask itself
         fluid = ~solid[:, bc_col]                           # rows of the BC column that are fluid in the union
-        interior_col = 2 if left else f.shape[2] - 3        # interior column the outflow reads (2 or nx-3)
+        interior_col = _outflow_interior_col(left, bc_col, f.shape[2], mask, solid, fluid)
         unknowns = _outflow_unknowns(left)                # populations streamed in from the strip
         g = f.copy()                                        # start from the streamed state, overwrite in place
         uc = U_c                                            # prescribed convection velocity, if given

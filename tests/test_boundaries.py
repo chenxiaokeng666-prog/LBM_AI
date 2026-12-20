@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from lbm_ai.boundaries import (BCs_check_mask, BCs_free_slip, BCs_no_slip,
+                               BCs_outflow_convective, BCs_outflow_zero_gradient,
                                BCs_periodic, BCs_pressure_zou_he, BCs_velocity_zou_he)
 from lbm_ai.core import macroscopic_observables
 from lbm_ai.simulation import Simulation
@@ -194,3 +195,49 @@ def test_mixed_walls_with_periodic_x_conserve_mass():
     sim.run(300)                                      # long run so any mass drift accumulates
     mass1 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass after the run
     assert abs(mass1 - mass0) <= 1e-12 * mass0        # fluid-only mass conserved to machine precision
+
+
+def test_outflow_rejects_narrow_grid_width():
+    """Outflow BCs must raise ValueError when nx=2 puts interior_col out of bounds or on the solid strip."""
+    f = np.ones((9, 4, 2))
+    f_post = np.ones((9, 4, 2))
+    left_mask = np.zeros((4, 2), dtype=bool)
+    left_mask[:, 0] = True
+    right_mask = np.zeros((4, 2), dtype=bool)
+    right_mask[:, -1] = True
+
+    for mask in (left_mask, right_mask):
+        with pytest.raises(ValueError, match="too narrow"):
+            BCs_outflow_zero_gradient(f, f_post, mask)
+        with pytest.raises(ValueError, match="too narrow"):
+            BCs_outflow_convective()(f, f_post, mask)
+
+
+def test_outflow_rejects_solid_interior_column_at_nx3():
+    """When nx=3 and the opposite edge is also solid in the union mask, interior_col is solid."""
+    f = np.ones((9, 4, 3))
+    f_post = np.ones((9, 4, 3))
+    left_mask = np.zeros((4, 3), dtype=bool)
+    left_mask[:, 0] = True
+    union_solid = left_mask.copy()
+    union_solid[:, 2] = True
+
+    with pytest.raises(ValueError, match="interior column"):
+        BCs_outflow_zero_gradient(f, f_post, left_mask, solid=union_solid)
+    with pytest.raises(ValueError, match="interior column"):
+        BCs_outflow_convective()(f, f_post, left_mask, solid=union_solid)
+
+
+def test_outflow_allows_valid_nx3_grid():
+    """nx=3 with a single edge strip has a distinct fluid interior column and should succeed."""
+    f = np.ones((9, 4, 3))
+    f_post = np.ones((9, 4, 3))
+    left_mask = np.zeros((4, 3), dtype=bool)
+    left_mask[:, 0] = True
+    right_mask = np.zeros((4, 3), dtype=bool)
+    right_mask[:, -1] = True
+
+    g_left = BCs_outflow_zero_gradient(f, f_post, left_mask)
+    g_right = BCs_outflow_zero_gradient(f, f_post, right_mask)
+    assert g_left.shape == f.shape
+    assert g_right.shape == f.shape
