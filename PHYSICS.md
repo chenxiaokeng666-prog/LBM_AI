@@ -235,7 +235,9 @@ conserved there.
   deterministic 1% `u_y` symmetry-breaking seed (grid-parity independent
   shedding). Diagnostics include a wake probe `u_y` at `(3/4 nx, ny/2)`;
   `finalize` estimates `Re = U*D/nu` and `St = f*D/U` from zero crossings of
-  the probe trace in the developed window.
+  the probe trace in the developed window. The configured radius is used
+  as-is (mask, `D`): `Config.__post_init__` rejects a disk that does not
+  fit strictly inside the grid with `ValueError`.
 - **Cylinder wake, open channel (`cylinder_wake`):** the Kármán street in
   an open channel instead of a forced periodic one: uniform Zou-He velocity
   inlet `u_in`, selectable convective/zero-gradient outflow, free-slip

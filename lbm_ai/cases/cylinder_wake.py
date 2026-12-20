@@ -38,6 +38,8 @@ class Config(CaseConfig):
 
     def __post_init__(self):
         super().__post_init__()                       # base run-control validation first
+        if self.outflow not in OUTFLOWS:              # reject unknown scheme names early
+            raise ValueError(f"outflow must be one of {sorted(OUTFLOWS)}, got {self.outflow!r}")
         cx, cy = self.nx // 4, self.ny // 2           # same cylinder center as build and probe
         reach = min(cx, cy, self.nx - 1 - cx, self.ny - 1 - cy)  # centre-to-edge distances bounding the disk
         if self.radius > reach:                       # the staircase disk occupies nodes up to ceil(radius)-1 from the centre, which must stay strictly inside the grid
@@ -47,8 +49,6 @@ class Config(CaseConfig):
 
 def build(cfg):
     """Build the open channel with the cylinder at rest plus a seed, inlet and outlet strips."""
-    if cfg.outflow not in OUTFLOWS:                    # reject unknown scheme names early
-        raise ValueError(f"outflow must be one of {sorted(OUTFLOWS)}, got {cfg.outflow!r}")
     sim = Simulation(cfg.nx, cfg.ny, cfg.tau, rho=cfg.rho)  # f starts at rest at uniform rho
     sim.wall[0, :] = True                          # free-slip bottom wall row
     sim.wall[-1, :] = True                         # free-slip top wall row

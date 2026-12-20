@@ -6,7 +6,7 @@ import pytest
 from lbm_ai.cases import CASES
 from lbm_ai.runner import run_case
 
-SMOKE_EXTRA = {"cylinder_wake": {"radius": 2.0}}  # per-case overrides: the tiny smoke grid cannot hold the default cylinder
+SMOKE_EXTRA = {"cylinder": {"radius": 2.0}, "cylinder_wake": {"radius": 2.0}}  # per-case overrides: the tiny smoke grid cannot hold the default cylinder radii
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -15,7 +15,7 @@ def test_case_smoke_run(name, tmp_path):
     state is finite, and fluid-only mass is conserved."""
     case = CASES[name]
     cfg = case.Config(nx=16, ny=16, steps=20, log_every=10, outdir=str(tmp_path / name),
-                      **SMOKE_EXTRA.get(name, {}))  # cylinder_wake gets a radius that fits the tiny grid
+                      **SMOKE_EXTRA.get(name, {}))  # the cylinder cases get a radius that fits the tiny grid
     sim, history, snapshots = run_case(case, cfg)
     assert history  # non-empty: step 0 is always logged
     assert not np.isnan(sim.f).any()

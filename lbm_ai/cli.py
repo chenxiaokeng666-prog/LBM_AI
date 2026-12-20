@@ -36,12 +36,31 @@ def _coerce(hint, raw):
     return raw  # str and anything else
 
 
+def _list_cases():
+    """Print every registered case (sorted) with its Config fields, type
+    annotations and default values (the same fields --set accepts)."""
+    for name in sorted(CASES):
+        cfg = CASES[name].Config
+        hints = typing.get_type_hints(cfg)
+        print(name)
+        for f in dataclasses.fields(cfg):
+            hint = hints.get(f.name, f.type)
+            default = "<required>" if f.default is dataclasses.MISSING else repr(f.default)
+            print(f"  {f.name}: {getattr(hint, '__name__', hint)} = {default}")
+
+
 def main():
     p = argparse.ArgumentParser(prog=_prog_name())
-    p.add_argument("case", choices=sorted(CASES))
+    p.add_argument("case", nargs="?", choices=sorted(CASES))
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("--plot", action="store_true")
+    p.add_argument("--list", action="store_true")
     args = p.parse_args()
+    if args.list:
+        _list_cases()
+        return
+    if args.case is None:
+        p.error("no case given; pass a case name or --list")
     case = CASES[args.case]
     hints = typing.get_type_hints(case.Config)
     fields = {f.name: f for f in dataclasses.fields(case.Config)}

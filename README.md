@@ -50,9 +50,15 @@ python run.py kelvin_helmholtz           # periodic Kelvin-Helmholtz demo
 python run.py taylor_green              # periodic decaying Taylor-Green vortex demo
 python run.py turbulence                # periodic decaying 2D turbulence demo
 python run.py experiment                # playground case for boundary-condition / initial-velocity experiments
+python run.py --list                    # list every case with its Config fields and defaults
 python run.py poiseuille --set steps=2000 --set nx=32 --set ny=16
 python run.py kelvin_helmholtz --set u0=0.06 --plot
 ```
+
+`python run.py --list` prints every registered case (sorted) and, for each,
+its `Config` fields with their type annotations and default values — the
+same fields `--set` accepts — then exits; giving neither a case name nor
+`--list` is an error.
 
 The case registry is `CASES` in `lbm_ai/cases/__init__.py` (seven registered
 cases). Every run writes its outputs to a fresh timestamped directory under
@@ -67,7 +73,10 @@ line is the column names — `step` first, then the diagnostics names
 (`mass`, `u_max`, `mean_ux`, plus case-specific fields such as `probe_uy`) —
 followed by one data row per logged step (step 0, every `log_every` steps,
 and the final step). Integer values print as plain integers, floats in
-scientific notation.
+scientific notation. Every logged history row is also echoed to stdout as
+one `key=value` line (same formatting), and each run ends by printing
+`outputs written to <outdir>` so non-`--plot` runs reveal where the files
+landed.
 
 `pip install -e .` additionally provides the `lbm-run` console script
 (equivalent to `python run.py`); `pip install -e .[plot]` adds the optional
@@ -217,8 +226,8 @@ The suite covers:
   case** through `run_case` (tiny grid, few steps): history recorded, final
   state finite, fluid-only mass conserved to 1e-9 relative, read from the
   history's `mass` field (skipped for cases whose module sets
-  `OPEN_BOUNDARY = True`); `cylinder_wake` smoke at an explicit small
-  radius; a `driver` x `outflow` matrix for `poiseuille`
+  `OPEN_BOUNDARY = True`); `cylinder` and `cylinder_wake` smoke at an
+  explicit small radius; a `driver` x `outflow` matrix for `poiseuille`
   (`test_poiseuille_modes`, asserting mass only for `driver="force"`);
   driver/outlet name validation (`ValueError` at `Config` construction);
   and `test_poiseuille_pressure_analytic` (the pressure-driven channel
@@ -228,26 +237,30 @@ The suite covers:
 - `tests/test_plotting.py` — a `save_heatmap` PNG smoke test, skipped when
   matplotlib is not installed.
 
-CI runs the suite on Python 3.11/3.12/3.13 with a pinned NumPy
-(`numpy==2.2.6`, no matplotlib).
+CI (`.github/workflows/tests.yml`) runs the suite on Python 3.10/3.11/3.12/
+3.13 with a pinned NumPy (`numpy==2.2.6`, no matplotlib), plus one
+`pytest-plot` job on 3.12 that installs matplotlib so
+`tests/test_plotting.py` executes, followed by a tiny `--plot` run of
+`experiment` through the CLI that checks PNGs are written.
 
 ## Demo: channel Poiseuille (poiseuille)
 
 `python run.py poiseuille` runs channel Poiseuille flow with a selectable
-driving mechanism via `--set driver=...`. All modes share `nx=64`, `ny=32`,
-`tau=0.9` (so `nu = (0.9 - 0.5)/3 = 0.1333`; moderate tau because Zou-He
-loses stability at small tau), `rho=1.0`, no-slip top/bottom walls (boolean
-mask rows, half-way bounce-back), `N = 20000` steps and one log row every
-1000 steps. Each run writes
-`outputs/poiseuille/<timestamp>/{history.csv, config.json, final.npz}`.
+driving mechanism via `--set driver=...`. All modes share no-slip top/bottom
+walls (boolean mask rows, half-way bounce-back) and a moderate tau, because
+Zou-He loses stability at small tau (`nu = (tau - 0.5)/3 = 0.1333` on the
+defaults). Each run writes `history.csv`, `config.json` and `final.npz` to
+its timestamped output directory.
 `mass` is the **fluid-only** mass (`rho` summed over the fluid nodes,
 excluding the solid wall rows, whose populations are non-physical boundary
 values), and `u_max` and `mean_ux` — printed and in the `history.csv`
-columns — exclude the solid nodes for the same reason.
+columns — exclude the solid nodes for the same reason. All defaults live in
+`Config` in `lbm_ai/cases/poiseuille.py` (the source of truth); override any
+of them with `--set KEY=VALUE`.
 
-### driver=force (default)
+### driver=force
 
-Periodic in x, constant body force `force_x = 1e-5` per node, initialized
+Periodic in x, a constant body force `force_x` per node, initialized
 at the analytic profile with the effective height `H_eff = ny - 2`.
 
 ```
@@ -269,7 +282,7 @@ round-off, not exact conservation; global mass would include the solid
 rows' parked values and is asserted nowhere), and the steady profile is
 parabolic with the analytic centerline
 `u_max = F H_eff^2/(8 nu)`, `H_eff = ny - 2`:
-`1e-5 * 30^2 / (8 * 0.13333) = 0.0084375`, within 0.2% of the measured
+on the defaults the analytic `0.0084375` sits within 0.2% of the measured
 `0.0084218` (the small deficit is discrete sampling of the parabola vertex
 at half-integer row positions); `--plot` prints this comparison and saves
 the profile with the analytic parabola
@@ -287,7 +300,7 @@ sim.boundaries = [(sim.wall, BCs_free_slip)]
 ### driver=pressure
 
 Driven purely by Zou-He pressure boundaries — no body force: a pressure
-inlet `rho_in = 1.005` on the left, a pressure outlet `rho_out = 0.995` on
+inlet `rho_in` on the left, a pressure outlet `rho_out` on
 the right. The pressure boundaries enforce the zero-tangential-velocity
 contract `u_y = 0` at the boundary columns. The steady centerline matches
 the analytic `u_max = delta_rho * H_eff^2 / (24*rho*nu*L)` with
@@ -306,9 +319,9 @@ python run.py poiseuille --set driver=pressure --plot   # prints the analytic co
 ### driver=velocity
 
 Driven by a Zou-He parabolic velocity inlet on the left (peak
-`u_max = 0.05`, the same `H_eff = ny - 2` convention), no body force. The
+`u_max`, the same `H_eff = ny - 2` convention), no body force. The
 outlet scheme on the right is selectable: `--set outflow=pressure` (a Zou-He
-pressure outlet at `rho_out = 1.0`, the default), `convective` or
+pressure outlet), `convective` or
 `zero_gradient`. The check is that the developed centerline velocity equals
 the prescribed inlet peak and that the outlet does not distort the fully
 developed parabola; `--plot` prints the centerline comparison, saves
@@ -332,20 +345,26 @@ fluid-only mass conservation only for `driver=force`).
 pattern (a force-driven channel, periodic in x, no-slip top/bottom walls)
 with a circular no-slip obstacle of `radius` centered at `(nx/4, ny/2)`
 merged into the wall mask, initialized at the analytic parabolic profile of
-the unobstructed channel plus a deterministic 1% `u_y` symmetry-breaking
+the unobstructed channel plus a deterministic `u_y` symmetry-breaking
 seed (grid-parity independent shedding) so the wake develops on an advective
-time scale. Defaults: `nx=512`, `ny=128`, `tau=0.53` (so `nu = 0.01`),
-`force_x=2.5e-7` (so `u_max ~ 0.05`, Ma ~ 0.09), `radius=10` (blockage
-~ 16%), for 20000 steps. Above the critical Reynolds number the wake sheds a
+time scale. On the defaults `nu = 0.01`, the force sustains
+`u_max ~ 0.05` (Ma ~ 0.09), and the obstacle gives a blockage of ~ 16%.
+Above the critical Reynolds number the wake sheds a
 Kármán vortex street of alternating vortices. The run logs
-`mass / u_max / mean_ux / probe_uy` every 100 steps and captures
-velocity/vorticity snapshots every 1000 steps, where `probe_uy` is the
-transverse velocity at the wake centerline probe `(x, y) = (3/4 nx, ny/2)`:
+`mass / u_max / mean_ux / probe_uy` every `log_every` steps and captures
+velocity/vorticity snapshots every `snapshot_every` steps, where `probe_uy`
+is the transverse velocity at the wake centerline probe
+`(x, y) = (3/4 nx, ny/2)`:
 its oscillation is the shedding evidence. The wall and obstacle entries use
 the plain `BCs_no_slip` hook: the logged `mass` is fluid-only (the solid
 nodes' parked values excluded), conserved to machine precision for this
 closed configuration, while global mass includes those non-physical parked
-values and is asserted nowhere.
+values and is asserted nowhere. The configured radius is validated in
+`Config.__post_init__`: a disk whose staircase extent would leave the grid
+raises `ValueError` naming the radius and the maximum at that centre (the
+disk must stay strictly inside the grid). All defaults live in `Config` in
+`lbm_ai/cases/cylinder.py` (the source of truth); override any of them
+with `--set KEY=VALUE`.
 
 ```
 python run.py cylinder
@@ -358,7 +377,7 @@ in the developed second half of the history, `U` the developed mean
 through-flow velocity) — with the defaults the measured values are
 `Re = 54` (`U = 0.027`) and `St ~ 0.19` (the St estimate requires a
 developed wake: the shedding period is T ~ 3000-4000 steps on the
-defaults, so 20000 steps covers only ~5 periods) — and saves
+defaults, so a default-length run covers only ~5 periods) — and saves
 vorticity/u_x/u_y snapshots plus `cylinder_probe.png`. Caveats: the boolean
 mask makes a staircase cylinder, the periodic channel lets the wake wrap
 into the upstream flow, and the shared periodic vorticity is qualitative at
@@ -372,12 +391,11 @@ oscillating.
 
 `python run.py cylinder_wake` runs the Kármán street in an open channel
 instead of the forced periodic one: a uniform Zou-He velocity inlet
-`u_in = 0.1` on the left, free-slip top/bottom walls, a circular no-slip
-obstacle of `radius = 20` (so `D = 40`) at `(nx/4, ny/2)`, a deterministic
-1% `u_y` seed, and a selectable convective/zero-gradient outflow on the
-right (`--set outflow=...`, convective by default). Defaults `nx=400`,
-`ny=128`, `tau=0.55` (so `nu = 0.0167`), 14000 steps, one log row every
-100 steps, snapshots every 100 steps, for an estimated `Re = U*D/nu ~ 240`
+`u_in` on the left, free-slip top/bottom walls, a circular no-slip
+obstacle (diameter `D = 2*radius`) at `(nx/4, ny/2)`, a deterministic
+`u_y` seed, and a selectable convective/zero-gradient outflow on the
+right (`--set outflow=...`). On the defaults `nu = 0.0167`, for an
+estimated `Re = U*D/nu ~ 240`
 (unmeasured; well above the circular-cylinder shedding onset). The
 configured radius is validated in `Config.__post_init__`: a disk whose
 staircase extent would leave the grid raises `ValueError` naming the radius
@@ -387,7 +405,9 @@ grid). Diagnostics include `probe_uy` at a downstream probe
 and `St` from the probe trace, compares `St` against the empirical
 circular-cylinder correlation `0.212*(1 - 21.2/Re)`, and saves
 `wake_{vorticity,velocity_x,velocity_y}_<step>.png` per snapshot plus
-`wake_probe.png`.
+`wake_probe.png`. All defaults live in `Config` in
+`lbm_ai/cases/cylinder_wake.py` (the source of truth); override any of them
+with `--set KEY=VALUE`.
 
 ```
 python run.py cylinder_wake
@@ -400,13 +420,15 @@ python run.py cylinder_wake --plot   # prints Re/St estimates, saves wake field 
 `python run.py kelvin_helmholtz` runs a 2D Kelvin-Helmholtz instability in a
 fully periodic box (no walls, no body force): two counter-flowing smooth streams
 `u_x(y) = u0*tanh(ny/(2*pi*delta) * sin(2*pi*y/ny))` with shear-layer half-width
-`delta = 4.0` (flat ±u0 plateaus, layers at `y = ny/2` and across the periodic
+`delta` (flat ±u0 plateaus, layers at `y = ny/2` and across the periodic
 `y` wrap), plus a small seed perturbation `u_y(x) = amplitude * sin(4*pi*x/nx)`
-at the most amplified wavelength (mode `m = 2`), with `nx=ny=128`, `tau=0.502`
-(so `nu = 0.00067`), `u0=0.05`, `amplitude=5e-4`, for 3000 steps. It prints mass
-(conserved), kinetic energy, enstrophy, max |u| and max |u_y| every 500 steps,
-and stores velocity/vorticity snapshots at step 0, every 500 steps, and the
-final step.
+at the most amplified wavelength (mode `m = 2`); on the defaults
+`nu = 0.00067`. It prints mass
+(conserved), kinetic energy, enstrophy, max |u| and max |u_y| every `log_every`
+steps, and stores velocity/vorticity snapshots at step 0, every
+`snapshot_every` steps, and the final step. All defaults live in `Config` in
+`lbm_ai/cases/kelvin_helmholtz.py` (the source of truth); override any of
+them with `--set KEY=VALUE`.
 
 ```
 python run.py kelvin_helmholtz
@@ -421,10 +443,8 @@ Field plots color each grid cell directly; profile and history plots remain line
 validation case, in a fully periodic box (no walls, no body force). The
 single-cell initial condition is
 `u_x = u0*cos(2*pi*x/nx)*sin(2*pi*y/ny)`,
-`u_y = -u0*sin(2*pi*x/nx)*cos(2*pi*y/ny)`, with defaults `nx=ny=64`, `tau=0.8`
-(so `nu = 0.1`), `u0=0.05`, for 2000 steps, one log row every 200 steps and
-velocity/vorticity snapshots every 400 steps. It is an exact Navier-Stokes
-solution that decays without changing shape:
+`u_y = -u0*sin(2*pi*x/nx)*cos(2*pi*y/ny)`; on the defaults `nu = 0.1`. It is
+an exact Navier-Stokes solution that decays without changing shape:
 `u(t) = u(0)*exp(-nu*(k_x^2 + k_y^2)*t)` and therefore
 `ke(t) = ke(0)*exp(-2*nu*(k_x^2 + k_y^2)*t)`. With `--plot`, the run prints
 the analytic KE decay rate `2*nu*(k_x^2 + k_y^2)` against the rate fitted
@@ -432,8 +452,10 @@ from the logged history (on the defaults: analytic 3.855314e-03 vs fitted
 3.856628e-03, agreeing within 0.04% — the residual is the finite-Mach,
 finite-tau BGK bulk-viscosity error) and the field-level check
 `max |u_sim - u_analytic|` against the exact Navier-Stokes solution at
-`t = steps` (2.3e-06 on the defaults, `u0 = 0.05`), exactly like the
-Poiseuille case compares `u_max` against the analytic parabola.
+`t = steps` (2.3e-06 on the defaults), exactly like the
+Poiseuille case compares `u_max` against the analytic parabola. All defaults
+live in `Config` in `lbm_ai/cases/taylor_green.py` (the source of truth);
+override any of them with `--set KEY=VALUE`.
 
 ```
 python run.py taylor_green
@@ -449,14 +471,15 @@ overlaid on the measured KE history.
 `python run.py turbulence` runs decaying 2D turbulence in a fully periodic
 box (no walls, no force), initialized with a divergence-free band-limited
 random velocity field built from an FFT streamfunction (fixed RNG
-`seed = 48`, band-limit `k_cut = 3.0`, peak speed `u0 = 0.05`), driving the
+`seed`, band-limit `k_cut`, peak speed `u0`), driving the
 inverse cascade: small vortices merge into larger coherent vortices.
-Defaults `nx=ny=512`, `tau=0.51`, 200000 steps, one log row and one
-snapshot every 2000 steps. Snapshots include vorticity, Okubo-Weiss
+Snapshots include vorticity, Okubo-Weiss
 `W = s_n^2 + s_s^2 - omega^2`, speed, enstrophy density, and non-equilibrium
 `|f - f_eq|`. With `--plot`, seven field PNGs are saved per snapshot
 (`turb_{vorticity,okubo_weiss,speed,enstrophy_density,non_equilibrium,velocity_x,velocity_y}_<step>.png`)
-plus `turb_energy.png`.
+plus `turb_energy.png`. All defaults live in `Config` in
+`lbm_ai/cases/turbulence.py` (the source of truth); override any of them
+with `--set KEY=VALUE`.
 
 ```
 python run.py turbulence
@@ -467,12 +490,13 @@ python run.py turbulence --plot   # saves the seven field PNGs per snapshot + tu
 
 `python run.py experiment` is a playground/template case for trying out
 boundary-condition and initial-velocity combinations: a uniform stream
-`u0 = 0.05` plus a small sinusoidal `u_y` seed (amplitude 1% of `u0`) over
-a no-slip bottom wall and a free-slip top wall, no body force. Defaults
-`nx=ny=96`, `tau=0.505`, 200 steps, one log row and one snapshot every 10
-steps. It validates nothing — it exists to be copied and modified; `--plot`
+`u0` plus a small sinusoidal `u_y` seed over
+a no-slip bottom wall and a free-slip top wall, no body force. It validates
+nothing — it exists to be copied and modified; `--plot`
 saves the same seven-field snapshots and history plot as the turbulence
-case (`turb_*` PNGs plus `turb_energy.png`).
+case (`turb_*` PNGs plus `turb_energy.png`). All defaults live in `Config`
+in `lbm_ai/cases/experiment.py` (the source of truth); override any of
+them with `--set KEY=VALUE`.
 
 ```
 python run.py experiment

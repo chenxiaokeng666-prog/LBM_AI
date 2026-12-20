@@ -14,7 +14,7 @@ LBM_AI/
 ├── AGENTS.md                  # instructions for AI coding agents
 ├── LICENSE                    # MIT
 ├── .gitignore                 # ignores outputs/ and Python artifacts
-├── .github/workflows/tests.yml # CI: pytest on Python 3.11/3.12/3.13
+├── .github/workflows/tests.yml # CI: pytest on Python 3.10-3.13 + matplotlib plot job on 3.12
 ├── run.py                     # thin wrapper: from lbm_ai.cli import main; main()
 ├── pyproject.toml             # lbm-ai package, python >=3.10, dep numpy, extra "plot", script lbm-run
 ├── requirements.txt           # NumPy only (matplotlib is the optional "plot" extra)
@@ -164,12 +164,18 @@ fieldnames and `writeheader()` called, so the first line is the header:
 `snapshots.npz` is written only when the case actually produced snapshots;
 snapshots are buffered in RAM for the whole run and written once at the
 end. Integer log values print as plain integers, floats in scientific
-notation.
+notation. Every logged row is also echoed to stdout as one `key=value`
+line, and at the end of a run `run_case` prints `outputs written to
+<outdir>` so the output location is always reported.
 
 ## The CLI
 
 `python run.py <case> [--set KEY=VALUE ...] [--plot]`; also
-`python -m lbm_ai.cli ...` and the installed `lbm-run ...` script. Each
+`python -m lbm_ai.cli ...` and the installed `lbm-run ...` script. The
+`case` positional is optional only for `--list`, which prints every
+registered case (sorted) and, for each, its `Config` fields with their type
+annotations and default values (the same fields `--set` accepts), then
+exits 0; giving neither a case name nor `--list` is an error. Each
 `--set KEY=VALUE` is validated against the case's `Config` fields: unknown
 keys exit with an error listing the valid ones, and the value is coerced to
 the field's type annotation — `bool` accepts `1/true/yes/on`
@@ -198,5 +204,8 @@ extension mechanism:
 ## Tests and CI
 
 `python -m pytest -q` runs the suite (the README lists what each test file
-covers). CI (`.github/workflows/tests.yml`) runs it on Python 3.11/3.12/3.13
-with a pinned NumPy (`numpy==2.2.6`, no matplotlib).
+covers). CI (`.github/workflows/tests.yml`) runs it on Python
+3.10/3.11/3.12/3.13 with a pinned NumPy (`numpy==2.2.6`, no matplotlib),
+plus one `pytest-plot` job on 3.12 that installs matplotlib so
+`tests/test_plotting.py` executes, followed by a tiny `--plot` run of
+`experiment` through the CLI that checks PNGs are written.

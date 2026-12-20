@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,3 +22,21 @@ jobs:
           pip install pytest numpy==2.2.6
       - name: Run tests
         run: python -m pytest -q
+
+  pytest-plot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest numpy==2.2.6 matplotlib
+      - name: Run tests
+        run: python -m pytest -q
+      - name: End-to-end plot run through the CLI
+        run: |
+          python -m lbm_ai.cli experiment --set steps=10 --set log_every=5 --set snapshot_every=5 --plot
+          ls outputs/experiment/*/*.png

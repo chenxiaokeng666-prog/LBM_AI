@@ -62,4 +62,5 @@ def run_case(case, cfg):
                  **{k: np.stack(v) for k, v in snapshots.items()})
     if getattr(cfg, "plot", False) and hasattr(case, "finalize"):
         case.finalize(sim, history, snapshots, cfg, outdir)
+    print(f"outputs written to {outdir}")
     return sim, history, snapshots
