@@ -15,7 +15,7 @@ from .fields import okubo_weiss, periodic_diagnostics as diagnostics, vorticity 
 class Config(CaseConfig):
     nx: int = 512
     ny: int = 512
-    tau: float = 0.51               # nu = (tau-0.5)/3 = 0.0167; plain BGK needs tau >=~ 0.53
+    tau: float = 0.51               # nu = (tau-0.5)/3 = 0.00333; plain BGK needs tau >=~ 0.53
     rho: float = 1.0
     u0: float = 0.05                # peak speed; Mach ~ 0.087 < 0.1
     k_cut: float = 3.0              # seed eddies ~ nx/k_cut cells wide
@@ -46,7 +46,7 @@ def initial_velocity(nx, ny, u0, k_cut, seed):
     u = np.empty((2, ny, nx))                               # velocity array, shape (2, ny, nx)
     u[0] = np.fft.ifft2(1j * kyg * psi_hat).real           # u_x = d(psi)/dy, exact in Fourier space
     u[1] = np.fft.ifft2(-1j * kxg * psi_hat).real          # u_y = -d(psi)/dx, exact in Fourier space
-    return u * (u0 / np.abs(u).max())                      # rescale so the peak speed is u0
+    return u * (u0 / np.hypot(u[0], u[1]).max())           # rescale so the peak speed is u0
 
 def build(cfg):
     """Build the fully periodic box initialized with a band-limited random velocity field."""
@@ -86,8 +86,8 @@ def finalize(sim, history, snapshots, cfg, outdir):
     ow_lim = max(np.max(np.abs(snapshots["okubo_weiss"][idx])) for idx in range(len(steps)))     # shared +/- limit for W
     for idx, step in enumerate(steps):
         for name, field, label, cmap, vlim in (
-            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", None),
-            ("okubo_weiss", snapshots["okubo_weiss"][idx], "W = s^2 - omega^2", "RdBu_r", None),
+            ("vorticity", snapshots["vorticity"][idx], "omega", "RdBu_r", omega_lim),
+            ("okubo_weiss", snapshots["okubo_weiss"][idx], "W = s^2 - omega^2", "RdBu_r", ow_lim),
             ("speed", snapshots["speed"][idx], "|u|", "viridis", None),
             ("enstrophy_density", snapshots["enstrophy_density"][idx], "0.5*omega^2", "inferno", None),
             ("non_equilibrium", snapshots["non_equilibrium"][idx], "|f - f_eq|", "plasma", None),
