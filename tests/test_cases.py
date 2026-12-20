@@ -18,7 +18,7 @@ def test_case_smoke_run(name, tmp_path):
                       **SMOKE_EXTRA.get(name, {}))  # the cylinder cases get a radius that fits the tiny grid
     sim, history, snapshots = run_case(case, cfg)
     assert history  # non-empty: step 0 is always logged
-    assert not np.isnan(sim.f).any()
+    assert np.isfinite(sim.f).all()
     # Fluid-only mass is the conserved bookkeeping quantity, the same the diagnostics
     # report: solid nodes carry non-physical parked populations, excluded by design
     # (D2). Global mass is asserted nowhere.
@@ -41,7 +41,7 @@ def test_poiseuille_modes(driver, outflow, tmp_path):
                       outdir=str(tmp_path / f"poiseuille_{driver}_{outflow}"))
     sim, history, snapshots = run_case(case, cfg)
     assert history  # non-empty: step 0 is always logged
-    assert not np.isnan(sim.f).any()
+    assert np.isfinite(sim.f).all()
     if driver == "force":  # pressure and velocity drivers exchange mass with the reservoir
         # fluid-only mass (the diagnostics' conserved quantity) at step 0 and the final step
         mass0, mass1 = history[0]["mass"], history[-1]["mass"]
@@ -78,3 +78,77 @@ def test_poiseuille_pressure_analytic(tmp_path):
     for mask, _ in sim.boundaries:  # union of all boundary masks = the solid nodes
         fluid &= ~mask
     assert np.max(np.abs(u[1][fluid])) < 1e-3  # tangential velocity stays negligible
+
+
+def test_runner_aborts_on_non_finite_populations(tmp_path):
+    """run_case raises RuntimeError when populations contain NaN or inf at a logging step."""
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Cfg:
+        steps: int = 4
+        log_every: int = 2
+        outdir: str = ""
+
+    class _BadSim:
+        def __init__(self, bad_val):
+            self.f = np.ones((9, 4, 4), dtype=float)
+            self.solid = np.zeros((4, 4), dtype=bool)
+            self._bad_val = bad_val
+            self._n = 0
+
+        def step(self):
+            self._n += 1
+            if self._n == 2:
+                self.f[0, 1, 1] = self._bad_val
+
+    for bad_val in (np.nan, np.inf):
+        class _Case:
+            Config = _Cfg
+
+            @staticmethod
+            def build(cfg):
+                return _BadSim(bad_val)
+
+            @staticmethod
+            def diagnostics(sim):
+                return {"mass": float(np.sum(sim.f))}
+
+        with pytest.raises(RuntimeError, match="non-finite populations"):
+            run_case(_Case, _Cfg(outdir=str(tmp_path / f"bad_{bad_val}")))
+
+
+def test_runner_aborts_on_non_positive_density(tmp_path):
+    """run_case raises RuntimeError when fluid density drops to <= 0 at a logging step."""
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Cfg:
+        steps: int = 4
+        log_every: int = 2
+        outdir: str = ""
+
+    class _NegRhoSim:
+        def __init__(self):
+            self.f = np.ones((9, 4, 4), dtype=float)
+            self.solid = np.zeros((4, 4), dtype=bool)
+            self._n = 0
+
+        def step(self):
+            self._n += 1
+            if self._n == 2:
+                self.f[:, 2, 2] = -0.1
+
+    class _Case:
+        Config = _Cfg
+
+        @staticmethod
+        def build(cfg):
+            return _NegRhoSim()
+
+        @staticmethod
+        def diagnostics(sim):
+            return {"mass": float(np.sum(sim.f))}
+
+    with pytest.raises(RuntimeError, match="non-positive fluid density"):
+        run_case(_Case, _Cfg(outdir=str(tmp_path / "neg_rho")))
