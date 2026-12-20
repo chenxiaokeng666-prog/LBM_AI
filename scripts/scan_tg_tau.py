@@ -1,4 +1,7 @@
-"""Scan the taylor_green case over tau: measured vs analytic KE decay rate, plus a plot."""
+"""Scan the taylor_green case over tau: measured vs analytic KE decay rate, plus a plot.
+
+Requires the optional ``plot`` dependency (``matplotlib``).
+"""
 
 from pathlib import Path
 
