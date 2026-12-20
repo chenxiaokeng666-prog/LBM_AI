@@ -166,7 +166,7 @@ corners inherit the open-boundary reconstruction).
 
 **Stability caveat:** Zou-He boundaries lose stability at small `tau`; the
 open-channel cases therefore default to moderate `tau` (0.9 for the
-Poiseuille variants, 0.6 for `cylinder_wake`).
+Poiseuille variants, 0.55 for `cylinder_wake`).
 
 **Future work:** y-normal open boundaries, non-equilibrium extrapolation,
 and interpolated bounce-back for curved walls.
@@ -635,11 +635,12 @@ trace is actually oscillating.
 `python run.py cylinder_wake` runs the Kármán street in an open channel
 instead of the forced periodic one: a uniform Zou-He velocity inlet
 `u_in = 0.1` on the left, free-slip top/bottom walls, a circular no-slip
-obstacle (`radius = 10`) at `(nx/4, ny/2)`, a deterministic 1% `u_y` seed,
+obstacle (`radius = 20`) at `(nx/4, ny/2)`, a deterministic 1% `u_y` seed,
 and a selectable convective/zero-gradient outflow on the right
-(`--set outflow=...`, convective by default). Defaults `nx=200`, `ny=64`,
-`tau=0.6` (so `nu = 0.0333`, `Re = U*D/nu ~ 60`, above the shedding onset
-~47), 20000 steps, one log row every 10 steps, snapshots every 4000.
+(`--set outflow=...`, convective by default). Defaults `nx=400`, `ny=128`,
+`tau=0.55` (so `nu = 0.0167`; the inlet-based estimate is
+`Re = u_in*D/nu ~ 240` with `D = 40`, above the shedding onset
+~47), 14000 steps, one log row every 100 steps, snapshots every 100.
 Diagnostics include `probe_uy` at a downstream probe (`cx + 4R`, mid-height,
 clamped inside the domain); `--plot` estimates `Re` and `St` from the probe
 trace, compares `St` against the empirical circular-cylinder correlation
