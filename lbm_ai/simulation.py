@@ -73,8 +73,12 @@ class Simulation:
 
     def initialize(self, rho, u):
         """Set f = equilibrium(rho, u); rho and u may be scalars or fields
-        (u of shape (2, ny, nx))."""
+        (u of shape (2, ny, nx)). Also resets any stateful boundary hooks."""
         self.f = equilibrium(rho, u, lattice=self.lattice)
+        for _, fn in self.boundaries:
+            reset = getattr(fn, "reset", None)
+            if callable(reset):
+                reset()
 
     def _check_edge_coverage(self):
         """Lazy first-step edge-coverage validation: each domain edge must be either fully

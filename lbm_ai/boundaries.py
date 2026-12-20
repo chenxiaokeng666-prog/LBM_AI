@@ -239,8 +239,8 @@ def BCs_outflow_convective(U_c=None):
     column; this implementation deliberately applies it only to the populations
     streamed in from the strip, for structural consistency with the other BCs in this
     file; (b) the closure is stateful (previous-step slices kept in a one-element
-    list), so re-running a Simulation reuses the stored state (acceptable for a
-    playground); (c) on the first call, with no stored state, it falls back to the
+    list), call bc.reset() (also invoked automatically by Simulation.initialize) to
+    clear stored state between runs; (c) on the first call, with no stored state, it falls back to the
     zero-gradient copy; (d) U_c is signed (positive toward +x at a right strip,
     negative at a left strip), computed adaptively as the interior-column mean u_x
     when None, and clamped to |U_c| <= 1 for explicit upwind stability; (e) x-normal
@@ -271,4 +271,10 @@ def BCs_outflow_convective(U_c=None):
             g[i, fluid, bc_col] = new_bc[k][fluid]          # reconstructed populations on union-fluid rows only
         state[:] = [(new_bc, f_int)]                        # store this step's slices as the next step's previous state
         return g                                            # post-boundary state
+
+    def reset():
+        """Clear stored previous-step slices so the hook can be reused across runs."""
+        state.clear()
+
+    bc.reset = reset
     return bc                                               # stateful closure capturing U_c
