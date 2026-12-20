@@ -1,5 +1,7 @@
 """Smoke tests: every registered case builds and runs a tiny configuration via run_case."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -152,3 +154,43 @@ def test_runner_aborts_on_non_positive_density(tmp_path):
 
     with pytest.raises(RuntimeError, match="non-positive fluid density"):
         run_case(_Case, _Cfg(outdir=str(tmp_path / "neg_rho")))
+
+
+def test_turbulence_initial_velocity_peak_speed():
+    from lbm_ai.cases import turbulence
+
+    u = turbulence.initial_velocity(32, 32, u0=0.05, k_cut=3.0, seed=48)
+    peak_speed = float(np.hypot(u[0], u[1]).max())
+    assert np.isclose(peak_speed, 0.05)
+
+
+def test_turbulence_finalize_passes_shared_vlims(monkeypatch, tmp_path):
+    from lbm_ai import plotting
+    from lbm_ai.cases import turbulence
+
+    calls = {}
+
+    def fake_heatmap(field, path, title, label, cmap="viridis", vlim=None):
+        calls[os.path.basename(path)] = vlim
+
+    monkeypatch.setattr(plotting, "save_heatmap", fake_heatmap)
+    monkeypatch.setattr(plotting, "save_history", lambda *args, **kwargs: None)
+
+    vort = np.array([[[0.0, 2.0], [-1.0, 0.5]], [[0.0, -3.5], [1.0, 0.0]]])
+    ow = np.array([[[0.0, -4.0], [1.5, 0.0]], [[0.0, 2.0], [-0.5, 0.0]]])
+    vel = np.zeros((2, 2, 2, 2))
+    zero = np.zeros((2, 2, 2))
+    snapshots = {
+        "step": np.array([0, 10]),
+        "vorticity": vort,
+        "okubo_weiss": ow,
+        "speed": zero,
+        "enstrophy_density": zero,
+        "non_equilibrium": zero,
+        "velocity": vel,
+    }
+    turbulence.finalize(None, [], snapshots, turbulence.Config(), str(tmp_path))
+    assert calls["turb_vorticity_0.png"] == 3.5
+    assert calls["turb_vorticity_10.png"] == 3.5
+    assert calls["turb_okubo_weiss_0.png"] == 4.0
+    assert calls["turb_okubo_weiss_10.png"] == 4.0
