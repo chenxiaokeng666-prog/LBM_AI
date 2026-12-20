@@ -36,6 +36,14 @@ class Config(CaseConfig):
     snapshot_every: int = 100
     outdir: str = "outputs/cylinder_wake"
 
+    def __post_init__(self):
+        super().__post_init__()                       # base run-control validation first
+        cx, cy = self.nx // 4, self.ny // 2           # same cylinder center as build and probe
+        reach = min(cx, cy, self.nx - 1 - cx, self.ny - 1 - cy)  # centre-to-edge distances bounding the disk
+        if self.radius > reach + 1:                   # the staircase disk occupies nodes up to ceil(radius)-1 from the centre
+            raise ValueError(f"radius = {self.radius} does not fit inside the grid: "
+                             f"at most {reach + 1} at this centre; reduce radius or enlarge the grid")
+
 
 def build(cfg):
     """Build the open channel with the cylinder at rest plus a seed, inlet and outlet strips."""
@@ -72,11 +80,11 @@ def probe(cfg):
 
 
 def diagnostics(sim):
-    """Mass, max |u|, mean u_x (fluid nodes only) and u_y at the downstream probe."""
+    """Fluid-only mass, max |u|, mean u_x (fluid nodes only) and u_y at the downstream probe."""
     rho, u, u_max, mean_ux = sim.flow_observables()  # scalars exclude all solid masks
     py, px = sim.probe                              # probe row/column stored by build
     probe_uy = float(u[1, py, px])                 # u_y at the probe
-    return {"mass": float(rho.sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}
+    return {"mass": float(rho[~sim.solid].sum()), "u_max": u_max, "mean_ux": mean_ux, "probe_uy": probe_uy}  # fluid-only mass
 
 
 def snapshot(sim):

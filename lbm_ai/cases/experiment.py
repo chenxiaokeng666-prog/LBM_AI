@@ -8,7 +8,7 @@ from dataclasses import dataclass  # Config is a dataclass
 import numpy as np  # array math for the initial velocity
 
 from ..core import equilibrium, macroscopic_observables  # f_eq and rho, u from f
-from ..boundaries import BCs_no_slip, BCs_free_slip  # boundary conditions
+from ..boundaries import BCs_no_slip, BCs_free_slip, BCs_periodic  # wall and periodic boundary conditions
 from ..simulation import Simulation  # sim object built in build()
 from .base import CaseConfig  # shared run-control fields
 from .fields import okubo_weiss, periodic_diagnostics as diagnostics, vorticity  # shared periodic-field physics
@@ -45,7 +45,7 @@ def build(cfg):
     mask_bottom[0, :] = True    # bottom wall row -> no-slip
     mask_top = np.zeros((cfg.ny, cfg.nx), dtype=bool)
     mask_top[-1, :] = True      # top wall row -> free-slip
-    sim.boundaries = [(mask_bottom, BCs_no_slip), (mask_top, BCs_free_slip)]
+    sim.boundaries = [(np.zeros((cfg.ny, cfg.nx), dtype=bool), BCs_periodic), (mask_bottom, BCs_no_slip), (mask_top, BCs_free_slip)]  # periodic hook first: its refill reproduces the old wrapped streaming, then the wall hooks overwrite their targets
     sim.initialize(cfg.rho, initial_velocity(cfg.nx, cfg.ny, cfg.u0, cfg.seed_amplitude))
     return sim
 

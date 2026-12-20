@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 
 from lbm_ai.boundaries import (BCs_check_mask, BCs_free_slip, BCs_no_slip,
-                               BCs_pressure_zou_he, BCs_velocity_zou_he)
+                               BCs_periodic, BCs_pressure_zou_he, BCs_velocity_zou_he)
 from lbm_ai.core import macroscopic_observables
+from lbm_ai.simulation import Simulation
 
 
 def test_check_mask_wrong_shape_raises():
@@ -21,7 +22,9 @@ def test_check_mask_wrong_shape_raises():
 def test_no_slip_half_way_bounce_back():
     """Half-way bounce-back: wall-facing populations at boundary fluid nodes are
     refilled from the same node's post-collision outgoing populations (no
-    tangential shift); everything streamed from a fluid node is untouched."""
+    tangential shift); everything streamed from a fluid node is untouched.
+    Neighbour detection is wrap-aware: a fluid node whose diagonal source sits
+    on a solid node through the periodic wrap receives the bounced population."""
     rng = np.random.default_rng(1)
     f = rng.normal(size=(9, 8, 8)) + 5.0       # streamed state (garbage where it came from solids)
     f_post = rng.normal(size=(9, 8, 8)) + 5.0  # post-collision, pre-streaming state
@@ -135,3 +138,59 @@ def test_zou_he_pressure_prescribes_rho_and_zero_tangential_velocity(side):
     rho, u = macroscopic_observables(g)
     assert np.max(np.abs(rho[:, col] - 1.3)) < 1e-12  # prescribed rho, exactly
     assert np.max(np.abs(u[1, :, col])) < 1e-12  # zero tangential velocity, exactly
+
+
+def test_overlapping_no_slip_masks_conserve_mass():
+    """Two overlapping no-slip masks — an interior bar segment and a disk intersecting it —
+    each with its own BCs_no_slip entry in sim.boundaries, both kept clear of the domain edges
+    so BCs_periodic's solid-edge refill exception cannot apply. The union-solid write contract
+    is asserted directly: after each hook, every solid node's populations still equal its
+    post-streaming values, so a hook writing into the other mask's solids fails the test.
+    Fluid-only mass conservation is the secondary check."""
+    def union_isolated(bc):
+        """Wrap a wall hook: fail unless it left every union-solid node unchanged."""
+        def wrapped(f, f_post, mask, solid=None):
+            g = bc(f, f_post, mask, solid)             # the wrapped hook's post-boundary state
+            assert np.array_equal(g[:, solid], f[:, solid])  # solid nodes keep their pre-hook (post-streaming) values
+            return g                                  # pass the hook's output through unchanged
+        return wrapped                                 # closure capturing the wrapped hook
+    nx, ny = 24, 16                                   # small grid keeps the run cheap
+    sim = Simulation(nx, ny, 0.8, rho=1.0)            # moderate viscosity for a stable run
+    mask_bar = np.zeros((ny, nx), dtype=bool)         # interior horizontal bar mask
+    mask_bar[ny // 2, 4:-4] = True                    # bar segment clear of every domain edge
+    x = np.arange(nx)[None, :]                        # (1, nx) column indices
+    y = np.arange(ny)[:, None]                        # (ny, 1) row indices
+    cx, cy, radius = nx // 3, ny // 2, 3.0            # disk centred on the bar: breaks x-mirror symmetry
+    mask_disk = (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2  # disk dips into the bar segment
+    sim.boundaries = [(np.zeros((ny, nx), dtype=bool), BCs_periodic)]  # periodic hook first: its refill reproduces the old wrapped streaming
+    sim.boundaries += [(mask_bar, union_isolated(BCs_no_slip)), (mask_disk, union_isolated(BCs_no_slip))]  # one isolation-checked no-slip hook per mask
+    u = np.zeros((2, ny, nx))                         # initial velocity field, shape (2, ny, nx)
+    u[0] = 0.05                                       # small uniform stream in x
+    sim.initialize(1.0, u)                            # uniform density with a small velocity
+    mass0 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass: solid parked values excluded by design
+    sim.run(300)                                      # long run: every step re-checks the write isolation
+    mass1 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass after the run
+    assert abs(mass1 - mass0) <= 1e-12 * mass0        # fluid-only mass conserved to machine precision
+
+
+def test_mixed_walls_with_periodic_x_conserve_mass():
+    """Regression: a periodic-x domain with a no-slip bottom wall and a separate
+    free-slip top wall, plain hooks plus the periodic hook entry (all-False mask).
+    The corner fluid nodes where a wall meets the periodic wrap must see the solid
+    through the wrap and reflect, and no hook may write into the other hook's solid
+    row; fluid-only mass is conserved only when both contracts hold."""
+    nx, ny = 24, 16                                   # small grid keeps the run cheap
+    sim = Simulation(nx, ny, 0.8, rho=1.0)            # moderate viscosity for a stable run
+    mask_bottom = np.zeros((ny, nx), dtype=bool)      # no-slip bottom wall mask
+    mask_bottom[0, :] = True                          # the whole bottom row is solid
+    mask_top = np.zeros((ny, nx), dtype=bool)        # free-slip top wall mask, separate entry
+    mask_top[-1, :] = True                            # the whole top row is solid
+    sim.boundaries = [(np.zeros((ny, nx), dtype=bool), BCs_periodic)]  # periodic hook first: its refill reproduces the old wrapped streaming
+    sim.boundaries += [(mask_bottom, BCs_no_slip), (mask_top, BCs_free_slip)]  # plain wall hooks after the refill, overwriting their targets
+    u = np.zeros((2, ny, nx))                         # initial velocity field, shape (2, ny, nx)
+    u[0] = 0.05                                       # small uniform stream in x
+    sim.initialize(1.0, u)                            # uniform density with a small velocity
+    mass0 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass: solid parked values excluded by design
+    sim.run(300)                                      # long run so any mass drift accumulates
+    mass1 = float(macroscopic_observables(sim.f)[0][~sim.solid].sum())  # fluid-only mass after the run
+    assert abs(mass1 - mass0) <= 1e-12 * mass0        # fluid-only mass conserved to machine precision
