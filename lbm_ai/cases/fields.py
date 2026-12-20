@@ -45,6 +45,45 @@ def periodic_diagnostics(sim):
     }
 
 
+def vorticity_bounded(u):
+    """Vorticity omega = du_y/dx - du_x/dy for domains periodic in x and bounded
+    in y (e.g. bottom/top walls). Uses periodic central differences in x and
+    non-periodic differences in y (central in the interior, one-sided at y=0
+    and y=-1) so wall-adjacent nodes do not wrap across walls."""
+    du_y_dx = (np.roll(u[1], -1, axis=1) - np.roll(u[1], 1, axis=1)) / 2.0
+    du_x_dy = np.gradient(u[0], axis=0)
+    return du_y_dx - du_x_dy
+
+
+def okubo_weiss_bounded(u):
+    """Okubo-Weiss parameter W = s_n^2 + s_s^2 - omega^2 for domains periodic
+    in x and bounded in y, using one-sided differences at y=0 and y=-1."""
+    dux_dx = (np.roll(u[0], -1, axis=1) - np.roll(u[0], 1, axis=1)) / 2.0
+    dux_dy = np.gradient(u[0], axis=0)
+    duy_dx = (np.roll(u[1], -1, axis=1) - np.roll(u[1], 1, axis=1)) / 2.0
+    duy_dy = np.gradient(u[1], axis=0)
+    s_n = dux_dx - duy_dy
+    s_s = dux_dy + duy_dx
+    omega = duy_dx - dux_dy
+    return s_n ** 2 + s_s ** 2 - omega ** 2
+
+
+def bounded_diagnostics(sim):
+    """Fluid-only mass, kinetic energy, enstrophy (via vorticity_bounded), max |u|
+    and max |u_y| for domains periodic in x and bounded in y."""
+    rho, u = macroscopic_observables(sim.f)
+    speed = np.sqrt(np.sum(u * u, axis=0))
+    omega = vorticity_bounded(u)
+    fluid = ~sim.solid
+    return {
+        "mass": float(rho[fluid].sum()),
+        "ke": float(0.5 * np.sum(rho * speed ** 2)),
+        "enstrophy": float(0.5 * np.sum(rho * omega ** 2)),
+        "u_max": float(speed.max()),
+        "uy_max": float(np.abs(u[1]).max()),
+    }
+
+
 def shedding_estimates(history, log_every, D, nu):
     """Developed-window through-flow velocity, Reynolds number, shedding frequency
     and Strouhal number from a wake-probe history: U is the mean u_x over the second
