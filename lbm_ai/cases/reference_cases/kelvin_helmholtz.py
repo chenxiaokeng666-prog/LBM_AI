@@ -5,12 +5,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import BCs_periodic
-from ..core import macroscopic_observables
-from ..simulation import Simulation
-from .base import CaseConfig
-from .fields import periodic_diagnostics as diagnostics  # shared periodic diagnostics
-from .fields import vorticity  # shared periodic vorticity, used by snapshot
+from ...boundaries import BCs_periodic
+from ...core import macroscopic_observables
+from ...simulation import Simulation
+from ..base import CaseConfig
+from ..fields import periodic_diagnostics as diagnostics  # shared periodic diagnostics
+from ..fields import vorticity  # shared periodic vorticity, used by snapshot
 
 
 @dataclass
@@ -61,7 +61,7 @@ def snapshot(sim):
 
 def finalize(sim, history, snapshots, cfg, outdir):
     """Save cell-colored vorticity/u_x/u_y PNGs plus the KE/enstrophy history plot."""
-    from .. import plotting
+    from ... import plotting
 
     steps = snapshots["step"]
     for idx, step in enumerate(steps):

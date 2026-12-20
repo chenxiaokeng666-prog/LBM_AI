@@ -8,12 +8,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import (BCs_free_slip, BCs_no_slip, BCs_outflow_convective,
+from ...boundaries import (BCs_free_slip, BCs_no_slip, BCs_outflow_convective,
                           BCs_outflow_zero_gradient, BCs_velocity_zou_he)
-from ..core import macroscopic_observables
-from ..simulation import Simulation
-from .base import CaseConfig
-from .fields import save_flow_snapshots, shedding_estimates, vorticity  # shared helpers, vorticity used by snapshot
+from ...core import macroscopic_observables
+from ...simulation import Simulation
+from ..base import CaseConfig
+from ..fields import save_flow_snapshots, shedding_estimates, vorticity  # shared helpers, vorticity used by snapshot
 
 OPEN_BOUNDARY = True  # Zou-He inlet and open outlet exchange mass with the reservoir: mass is not conserved
 
@@ -34,7 +34,7 @@ class Config(CaseConfig):
     steps: int = 14000
     log_every: int = 100           # samples the probe ~14x per shedding period (T ~ 1400 steps)
     snapshot_every: int = 100
-    outdir: str = "outputs/cylinder_wake"
+    outdir: str = "outputs/cylinder"
 
     def __post_init__(self):
         super().__post_init__()                       # base run-control validation first
@@ -96,7 +96,7 @@ def snapshot(sim):
 
 def finalize(sim, history, snapshots, cfg, outdir):
     """Estimate Re and the Strouhal number from the probe trace and save field PNGs."""
-    from .. import plotting
+    from ... import plotting
 
     D = 2.0 * cfg.radius                                   # cylinder diameter in lattice units
     U, Re, f, St = shedding_estimates(history, cfg.log_every, D, sim.nu)  # shared wake estimates

@@ -14,11 +14,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..boundaries import (BCs_no_slip, BCs_outflow_convective,
+from ...boundaries import (BCs_no_slip, BCs_outflow_convective,
                           BCs_outflow_zero_gradient, BCs_pressure_zou_he, BCs_periodic,
                           BCs_velocity_zou_he)
-from ..simulation import Simulation
-from .base import CaseConfig
+from ...simulation import Simulation
+from ..base import CaseConfig
 
 DRIVERS = {"force", "pressure", "velocity"}  # valid driving mechanisms
 OUTFLOWS = {"pressure": lambda cfg: BCs_pressure_zou_he(cfg.rho_out),  # Zou-He pressure outlet
@@ -115,7 +115,7 @@ def finalize(sim, history, snapshots, cfg, outdir):
     pressure drivers) or prescribed (velocity driver) value and save field/profile
     PNGs; the profile is plotted over the fluid rows only (the solid wall rows
     carry non-physical populations, not fluid state)."""
-    from .. import plotting
+    from ... import plotting
 
     rho, u, u_max, mean_ux = sim.flow_observables()
     H_eff = cfg.ny - 2                             # wall planes half a lattice spacing outside the solid rows

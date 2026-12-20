@@ -31,16 +31,17 @@ LBM_AI/
 │   ├── plotting.py            # generic plot helpers, lazy matplotlib (Agg), uniform dpi=450
 │   ├── cli.py                 # argparse + --set overrides + CASES registry dispatch
 │   └── cases/
-│       ├── __init__.py        # CASES registry dict (all seven registered cases)
+│       ├── __init__.py        # CASES registry dict (all six registered cases)
 │       ├── base.py            # CaseConfig base dataclass + Case Protocol + validate_case
 │       ├── fields.py          # shared physics/helpers: vorticity, Okubo-Weiss, periodic diagnostics, wake Re/St estimates, flow-snapshot PNGs
-│       ├── poiseuille.py      # channel Poiseuille case: driver = force / pressure / velocity, selectable outlet
-│       ├── cylinder.py        # periodic forced channel with a circular obstacle: Kármán vortex street
-│       ├── cylinder_wake.py   # Kármán street in an open channel (Zou-He inlet, open outflow)
-│       ├── kelvin_helmholtz.py # periodic Kelvin-Helmholtz case
-│       ├── taylor_green.py    # periodic decaying Taylor-Green vortex case
 │       ├── turbulence.py      # periodic decaying 2D turbulence case
-│       └── experiment.py      # playground/template case
+│       ├── experiment.py      # playground/template case
+│       └── reference_cases/   # the canonical reference cases
+│           ├── __init__.py    # regular subpackage, so builds include it
+│           ├── poiseuille.py  # channel Poiseuille case: driver = force / pressure / velocity, selectable outlet
+│           ├── cylinder.py    # Kármán street in an open channel (Zou-He inlet, open outflow)
+│           ├── kelvin_helmholtz.py # periodic Kelvin-Helmholtz case
+│           └── taylor_green.py # periodic decaying Taylor-Green vortex case
 ├── tests/                     # pytest suite (CI: .github/workflows/tests.yml)
 └── outputs/                   # gitignored; one timestamped dir per run
 ```
@@ -63,8 +64,8 @@ collide=collision_operator_BGK)` holds `f`; `boundaries` is a list of
 `f = equilibrium(rho, u)`; `run(n_steps)`; `nu` property with
 `nu = (tau - 0.5)/3`; public `solid` property exposing the union of all
 boundary masks. The constructor validates positive grid sizes, `tau > 0.5`,
-`rho > 0`, and the force shape `(D, ny, nx)`, and initializes
-`f = equilibrium(rho, 0)`.
+`rho > 0`, the force shape `(D, ny, nx)` and that `collide` is callable, and
+initializes `f = equilibrium(rho, 0)`.
 
 `step()` = collide → restore solids → stream → boundaries:
 
@@ -94,40 +95,46 @@ that streamed in from inside the solid — `f` post-streaming, `f_post`
 post-collision pre-streaming, `mask` the hook's own mask, `solid` the union
 of all masks (in direct calls `solid` is optional and defaults to the
 hook's own mask). Hooks write only union-fluid nodes (`~solid`), so no hook
-can corrupt another hook's solids. Wall-hook neighbour detection is
-wrap-aware (`np.roll` lookups), safe unconditionally behind the first-step
-edge-coverage validation. The schemes and their formulas are documented in
-[PHYSICS.md](PHYSICS.md).
+can corrupt another hook's solids — `BCs_periodic` excepted: it refills all
+from-outside slots, fluid and solid alike, to keep plain-shift streaming
+plus the periodic hook bitwise identical to wrapped `np.roll` streaming.
+Wall-hook neighbour detection is wrap-aware (`np.roll` lookups), safe
+unconditionally behind the first-step edge-coverage validation. The schemes
+and their formulas are documented in [PHYSICS.md](PHYSICS.md).
 
 ## Conventions
 
-- **Masks:** wall masks are arbitrary boolean solids; Zou-He/outflow masks
-  are one-node-thick solid strips, constant along y, flush with exactly one
-  x-edge (column 0 or `nx-1`); the scheme acts on the adjacent fluid column
-  (1 or `nx-2`), and the outflow schemes also read an interior column (2 or
-  `nx-3`). Anything else raises `ValueError`. x-normal only; y-normal open
-  boundaries do not exist yet.
+- **Masks:** no-slip wall masks are arbitrary boolean solids; free-slip
+  wall masks must be axis-aligned (constant along x or y), else
+  `ValueError`. Zou-He/outflow masks are one-node-thick solid strips,
+  constant along y, flush with exactly one x-edge (column 0 or `nx-1`);
+  the scheme acts on the adjacent fluid column (1 or `nx-2`), and the
+  outflow schemes also read an interior column (2 or `nx-3`). Anything
+  else raises `ValueError`. x-normal only; y-normal open boundaries do
+  not exist yet.
 - **BC list ordering matters:** hooks apply in order; where two masks hit
   the same node (wall/inlet corners) the **last BC applied wins**, so walls
   are listed before Zou-He/outflow entries, and the `BCs_periodic` entry
   (all-`False` mask) is listed first, so wall hooks overwrite its refills
   at their targets.
 - **Mass is fluid-only everywhere:** the `mass` diagnostic and all mass
-  assertions count fluid nodes only; solid parked values are non-physical
-  by convention; global mass is asserted nowhere.
+  assertions in domains with solids count fluid nodes only; solid parked
+  values are non-physical by convention. The one global-mass assertion is
+  the fully periodic, solid-free wrap test in `tests/test_periodic.py`,
+  where global and fluid-only mass coincide.
 - **Plain hooks vs factories:** `BCs_no_slip`, `BCs_free_slip`,
   `BCs_outflow_zero_gradient`, `BCs_periodic` are plain functions;
   `BCs_velocity_zou_he(u)`, `BCs_pressure_zou_he(rho)`,
   `BCs_outflow_convective(U_c=None)` are factories returning closures.
-  `poiseuille.OUTFLOWS` and `cylinder_wake.OUTFLOWS` map an outlet name to
+  `poiseuille.OUTFLOWS` and `cylinder.OUTFLOWS` map an outlet name to
   a one-argument cfg-taking factory `lambda cfg: <hook>`.
 - **Statefulness:** the convective closure keeps previous-step slices; its
   first call falls back to the zero-gradient copy, and re-running a
   `Simulation` reuses the stored state (a fresh `build()` creates a fresh
   closure).
-- **Probes:** `cylinder` and `cylinder_wake` stash a `(row, col)` probe
+- **Probes:** `cylinder` stashes a `(row, col)` probe
   node on the `Simulation` in `build()` via a module-level `probe(cfg)`
-  and read it in `diagnostics`; the shared `shedding_estimates` works from
+  and reads it in `diagnostics`; the shared `shedding_estimates` works from
   the history.
 - **Per-case defaults:** per-case default parameters live only in each
   `Config` in the repo (source of truth); read them there rather than
@@ -135,7 +142,8 @@ edge-coverage validation. The schemes and their formulas are documented in
 
 ## The case contract
 
-A case is one module in `lbm_ai/cases/` providing `Config` (a
+A case is one module in `lbm_ai/cases/` (or its `reference_cases/`
+subpackage) providing `Config` (a
 `CaseConfig` dataclass), `build(cfg) -> Simulation`,
 `diagnostics(sim) -> dict`, and optionally `snapshot(sim)` and
 `finalize(sim, history, snapshots, cfg, outdir)`. `snapshot_every` is
@@ -153,7 +161,8 @@ depends on `Config.driver` at runtime) and is covered by
 
 `run_case(case, cfg)` (in `lbm_ai/runner.py`, the single time loop) builds
 the simulation via `case.build(cfg)`, steps it, logs `case.diagnostics(sim)`
-every `cfg.log_every` steps, captures `case.snapshot(sim)` at step 0, every
+at step 0, every `cfg.log_every` steps and the final step (logged even when
+off the cadence), captures `case.snapshot(sim)` at step 0, every
 `cfg.snapshot_every` steps and the final step, and writes
 `<outdir>/<YYYYmmdd-HHMMSS>/{history.csv, config.json, final.npz}` (plus
 PNGs via `case.finalize` when `--plot` is given). The output directory name
@@ -164,9 +173,9 @@ fieldnames and `writeheader()` called, so the first line is the header:
 `snapshots.npz` is written only when the case actually produced snapshots;
 snapshots are buffered in RAM for the whole run and written once at the
 end. Integer log values print as plain integers, floats in scientific
-notation. Every logged row is also echoed to stdout as one `key=value`
-line, and at the end of a run `run_case` prints `outputs written to
-<outdir>` so the output location is always reported.
+notation. Every logged row is also echoed to stdout as one line of
+space-separated `key=value` pairs, and at the end of a run `run_case` prints
+`outputs written to <outdir>` so the output location is always reported.
 
 ## The CLI
 

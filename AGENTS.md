@@ -35,9 +35,11 @@ behind the solver. Per-case default parameters live in each case's
    helpers when they meaningfully improve clarity or reuse; do not add them
    solely for minor efficiency gains.
 5. **Use clear, useful comments.** Explain non-obvious code and, where relevant,
-   its connection to the underlying physics. Refer to [PHYSICS.md](PHYSICS.md)
-   for detailed derivations rather than duplicating them. Avoid hardcoded
-   numbers in comments; describe parameter meanings and roles instead.
+   its connection to the underlying physics. Keep comments concise, a few lines
+   at most. Longer explanations belong in [STRUCTURE.md](STRUCTURE.md) or
+   [PHYSICS.md](PHYSICS.md); refer to those rather than duplicating derivations.
+   Avoid hardcoded numbers in comments; describe parameter meanings and roles
+   instead.
 6. **Follow the testing guidance** in the [Testing](#testing) chapter.
 7. **Report mistakes and potential improvements** to the user rather than fixing
    them, unless the fix is explicitly part of the task.

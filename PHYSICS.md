@@ -230,19 +230,11 @@ conserved there.
   `zero_gradient` from section 6); the checks are that the developed
   centerline equals the prescribed parabola and that the outlet does not
   distort it.
-- **Cylinder (Kármán vortex street):** the forced channel with a circular
-  no-slip obstacle merged into the wall mask, parabolic IC plus a
-  deterministic 1% `u_y` symmetry-breaking seed (grid-parity independent
-  shedding). Diagnostics include a wake probe `u_y` at `(3/4 nx, ny/2)`;
-  `finalize` estimates `Re = U*D/nu` and `St = f*D/U` from zero crossings of
-  the probe trace in the developed window. The configured radius is used
-  as-is (mask, `D`): `Config.__post_init__` rejects a disk that does not
-  fit strictly inside the grid with `ValueError`.
-- **Cylinder wake, open channel (`cylinder_wake`):** the Kármán street in
-  an open channel instead of a forced periodic one: uniform Zou-He velocity
+- **Cylinder wake in an open channel (`cylinder`):** the Kármán street in
+  an open channel: uniform Zou-He velocity
   inlet `u_in`, selectable convective/zero-gradient outflow, free-slip
-  top/bottom walls, circular no-slip obstacle at `(nx/4, ny/2)` plus the
-  same deterministic seed. Defaults `nx=400`, `ny=128`, `tau=0.55`,
+  top/bottom walls, circular no-slip obstacle at `(nx/4, ny/2)` plus a
+  deterministic seed. Defaults `nx=400`, `ny=128`, `tau=0.55`,
   `radius=20`, for an estimated `Re = U*D/nu ~ 240` (unmeasured);
   `finalize` estimates `St` from zero crossings of a downstream probe
   `u_y` (at `cx + 4R`, clamped inside the domain) and compares against the
