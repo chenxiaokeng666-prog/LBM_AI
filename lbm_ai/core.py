@@ -43,5 +43,6 @@ def macroscopic_observables(f, lattice=D2Q9):
     """Macroscopic density and velocity: rho = sum f_i, u = sum f_i c_i / rho (u = 0 where rho = 0)."""
     rho = np.sum(f, axis=0)  # zeroth moment
     cb = lattice.c.reshape(lattice.c.shape[0], lattice.c.shape[1], *([1] * (f.ndim - 1)))  # (Q, D, 1, ..., 1)
-    u = np.sum(f[:, None] * cb, axis=0) / np.where(rho > 0.0, rho, 1.0)  # first moment / rho
+    momentum = np.sum(f[:, None] * cb, axis=0)  # first moment
+    u = np.divide(momentum, rho, out=np.zeros_like(momentum, dtype=float), where=rho > 0.0)
     return rho, u
