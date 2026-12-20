@@ -40,9 +40,9 @@ class Config(CaseConfig):
         super().__post_init__()                       # base run-control validation first
         cx, cy = self.nx // 4, self.ny // 2           # same cylinder center as build and probe
         reach = min(cx, cy, self.nx - 1 - cx, self.ny - 1 - cy)  # centre-to-edge distances bounding the disk
-        if self.radius > reach + 1:                   # the staircase disk occupies nodes up to ceil(radius)-1 from the centre
+        if self.radius > reach:                       # the staircase disk occupies nodes up to ceil(radius)-1 from the centre, which must stay strictly inside the grid
             raise ValueError(f"radius = {self.radius} does not fit inside the grid: "
-                             f"at most {reach + 1} at this centre; reduce radius or enlarge the grid")
+                             f"at most {reach} at this centre; reduce radius or enlarge the grid")
 
 
 def build(cfg):
