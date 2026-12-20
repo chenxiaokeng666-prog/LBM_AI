@@ -1,4 +1,9 @@
-"""Scan the taylor_green case over tau: measured vs analytic KE decay rate, plus a plot."""
+"""Scan the taylor_green case over tau: measured vs analytic KE decay rate, plus a plot.
+
+Requires the optional ``plot`` dependency (``matplotlib``).
+"""
+
+import os
 
 import numpy as np
 import matplotlib
@@ -51,6 +56,7 @@ def main():
     ax2.set(xlabel="nu", ylabel="relative error (%)", title="Measured-rate error vs nu (tau scan)")
     ax2.grid(True)
     fig.tight_layout()
+    os.makedirs("outputs/scan_tg", exist_ok=True)
     fig.savefig("outputs/scan_tg/tau_scan.png", dpi=150)
     print("saved outputs/scan_tg/tau_scan.png")
 
